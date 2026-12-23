@@ -15,7 +15,7 @@ Nie ma tu żadnych plików gry. Skrypt tworzy polską wersję z tego, co już ma
 
 Chcesz wrócić do niemieckiej wersji? Uruchom w wierszu poleceń `make-polish.cmd -Undo`.
 
-Nowe filmy i reklamy radiowe są nadal po niemiecku.
+Głosy, imiona i dotychczasowe teksty pochodzą z twojej polskiej wersji. Nowe filmy i reklamy radiowe są nadal po niemiecku.
 
 ## Poprawki
 
@@ -27,6 +27,6 @@ Nie udostępniaj gotowej, spolszczonej wersji, bo zawiera ona pliki gry. Skrypt 
 
 ## In English
 
-An unofficial Polish translation of the German Mission CD. The tool contains no game files: it builds the Polish version from your own Polish 1.02 and German Mission CD copies. Work on a copy of the German folder, run `make-polish.cmd`, and enter both folders. `-Undo` restores the German version. Do not share the finished files; they contain the original game.
+An unofficial Polish translation of the German Mission CD. The tool contains no game files: it builds the Polish version from your own Polish 1.02 and German Mission CD copies, including the Polish voices and names. Work on a copy of the German folder, run `make-polish.cmd`, and enter both folders. `-Undo` restores the German version. Do not share the finished files; they contain the original game.
 
 The MIT licence covers the tool. `texts.txt` is an unofficial fan translation; the rights in the original texts and the game stay with their owners, and this project is not affiliated with them.

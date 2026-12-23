@@ -1,5 +1,5 @@
 # Makes a Polish version of the Pizza Syndicate Mission CD from two copies you own:
-# the Polish game (its texts, fonts and voices) and the German game with the Mission CD.
+# the Polish game (its texts, fonts, voices and names) and the German game with the Mission CD.
 # It changes the German folder only and keeps the original files as *.german.
 param(
     [string]$Polish,
@@ -170,10 +170,10 @@ function Find-Game([string]$folder, [string]$what, [string]$file) {
 
 function Main {
     $German = Find-Game $German 'German game with the Mission CD' 'Resource\mission.res'
-    $names = 'language.res', 'mission.res', 'speech.res'
+    $names = 'Resource\language.res', 'Resource\mission.res', 'Resource\speech.res', 'name.txt'
     if ($Undo) {
         foreach ($n in $names) {
-            $f = Join-Path $German "Resource\$n"
+            $f = Join-Path $German $n
             if (Test-Path -LiteralPath "$f.german") { Move-Item -LiteralPath "$f.german" $f -Force }
         }
         Write-Host 'The German version is back.'
@@ -181,8 +181,8 @@ function Main {
     }
     $Polish = Find-Game $Polish 'Polish game' 'Resource\language.res'
     foreach ($n in $names) {                      # always start from the originals
-        $f = Join-Path $German "Resource\$n"
-        if (-not (Test-Path -LiteralPath "$f.german")) { Copy-Item -LiteralPath $f "$f.german" }
+        $f = Join-Path $German $n
+        if ((Test-Path -LiteralPath $f) -and -not (Test-Path -LiteralPath "$f.german")) { Copy-Item -LiteralPath $f "$f.german" }
     }
     Write-Host 'Reading ...'
     $new = Read-Texts (Join-Path $PSScriptRoot 'texts.txt')
@@ -221,6 +221,8 @@ function Main {
     Write-Res $de (Join-Path $German 'Resource\language.res')
     Write-Res $mi (Join-Path $German 'Resource\mission.res')
     Copy-Item -LiteralPath (Join-Path $Polish 'Resource\speech.res') (Join-Path $German 'Resource\speech.res') -Force
+    $list = Join-Path $Polish 'name.txt'          # names of guests and staff
+    if (Test-Path -LiteralPath $list) { Copy-Item -LiteralPath $list (Join-Path $German 'name.txt') -Force }
     Write-Host 'Done. Start Pizza_Mission.exe; it still needs the Mission CD in the drive.'
 }
 

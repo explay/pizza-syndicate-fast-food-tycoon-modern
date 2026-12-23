@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- Polish Mission CD: people in the game now have the names from the Polish version. Run `make-polish.cmd` again to get them; the mod itself has not changed
+
 ## 1.0.1
 
 - Fixed: the mouse pointer jumped when the city was dragged with the right button, and the city did not follow the mouse exactly
