@@ -873,6 +873,76 @@ static DWORD WINAPI confine_pointer(void *p)
     return 0;
 }
 
+/* --- moving the city with the right or middle mouse button ---------------
+ * The game puts the pointer back after every mouse message while the right
+ * button is held. Moves that are already on their way are then counted twice,
+ * and the picture jumps. So the game does not see these moves; the pointer
+ * stands still, and is only put back when it gets near the edge. */
+static int g_drag;          /* mouse key that is held (MK_...), or 0 */
+static int g_drag_x, g_drag_y; /* the last position */
+static BOOL g_warped;       /* old positions may still arrive */
+static DWORD g_warp_time;
+static BOOL g_keep_pointer; /* the game is about to move the pointer itself */
+static volatile LONG g_pan_x, g_pan_y; /* output pixels, not scrolled yet */
+
+#define MENU(o) (*(int *)(*(BYTE **)g_a->menu + (o)))
+#define M_DRAG_ON (g_a->m_active + 8)   /* the right button scrolls this view */
+#define M_STATE (g_a->m_active + 0x80)  /* 2 = the game is dragging the view */
+#define M_INVERT 0x18a80                /* option: the city follows the hand */
+
+static void warp(int x, int y)
+{
+    o_setcursor(x, y);
+    g_drag_x = x;
+    g_drag_y = y;
+    g_warped = TRUE;
+    g_warp_time = GetTickCount();
+}
+
+/* Is a message box or another window in front of the city? */
+static BOOL modal(void)
+{
+    BYTE *a = (BYTE *)MENU(0x1d1b8), *b = (BYTE *)MENU(0x1d1b4);
+    return (a && a[0x24] & 1) || (b && b[0x24] & 1);
+}
+
+/* Returns TRUE if the game should not get this message. */
+static BOOL drag_message(HWND w, UINT m, WPARAM wp, int x, int y)
+{
+    if (g_warped && m == WM_MOUSEMOVE) { /* ignore positions from before the jump */
+        if (abs(x - g_drag_x) + abs(y - g_drag_y) > 200 && GetTickCount() - g_warp_time < 100) return TRUE;
+        g_warped = FALSE;
+    }
+    if (!g_drag) {
+        int key = m == WM_RBUTTONDOWN ? MK_RBUTTON : m == WM_MBUTTONDOWN || m == WM_MBUTTONDBLCLK ? MK_MBUTTON : 0;
+        if (!key || !city_active() || !on_city(x / OS, y / OS) || modal()) return FALSE;
+        if (key == MK_RBUTTON && !MENU(M_DRAG_ON)) return FALSE; /* it means something else here */
+        g_drag = key;
+        g_drag_x = x;
+        g_drag_y = y;
+        return key == MK_MBUTTON;
+    }
+    BOOL up = m == (g_drag == MK_RBUTTON ? WM_RBUTTONUP : WM_MBUTTONUP);
+    if (up || !(wp & g_drag) || !city_active()) { /* let go, maybe outside the window */
+        BOOL right = g_drag == MK_RBUTTON;
+        g_drag = 0;
+        if (right) g_keep_pointer = MENU(M_STATE) == 2;
+        warp(g_out_x, g_out_y);
+        if (right && !up) o_wndproc(w, WM_RBUTTONUP, 0, MAKELPARAM(g_cur_x, g_cur_y));
+        return !up || !right;
+    }
+    if (m != WM_MOUSEMOVE) return TRUE; /* no clicks meanwhile */
+    int k = MENU(M_INVERT) ? -1 : 1;
+    if (wp & MK_CONTROL) k *= 3; /* like the game */
+    InterlockedExchangeAdd(&g_pan_x, (x - g_drag_x) * k);
+    InterlockedExchangeAdd(&g_pan_y, (y - g_drag_y) * k);
+    g_drag_x = x;
+    g_drag_y = y;
+    int ex = g_out * OS / 6, ey = H * OS / 6;
+    if (x < ex || y < ey || x >= g_out * OS - ex || y >= H * OS - ey) warp(g_out * OS / 2, H * OS / 2);
+    return TRUE;
+}
+
 void video_set_cursor(int pct) { g_cursor_pct = max(30, min(300, pct)); }
 void video_set_scroll(int speed) { g_scroll_speed = max(0, speed); }
 
@@ -909,6 +979,12 @@ static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     else if (mouse) {
         int x = max(0, min(g_out * OS - 1, (short)LOWORD(lp)));
         int y = max(0, min(H * OS - 1, (short)HIWORD(lp)));
+        if (g_a && *(BYTE **)g_a->menu) {
+            BOOL dragged = g_drag != 0;
+            if (m == WM_RBUTTONDBLCLK) m = WM_RBUTTONDOWN; /* a quick second drag */
+            if (drag_message(w, m, wp, x, y)) return 0;
+            if (dragged) x = g_out_x, y = g_out_y; /* released where it started */
+        }
         g_out_x = x;
         g_out_y = y;
         to_game(&x, &y);
@@ -944,6 +1020,10 @@ static ATOM WINAPI h_register(const WNDCLASSA *c)
 
 static BOOL WINAPI h_setcursor(int x, int y)
 {
+    if (g_keep_pointer) { /* the end of a drag, see above */
+        g_keep_pointer = FALSE;
+        return TRUE;
+    }
     /* keep the fraction of a city pixel, or slow drags would get lost */
     int fx = 0, fy = 0;
     if (g_city && x >= UI_W && g_cur_x >= UI_W) {
@@ -1085,11 +1165,12 @@ static void show_zoom(BYTE *map, int zoom)
 static void zoom_and_scroll(void)
 {
     static DWORD last;
-    static double rx, ry;
+    static double rx, ry, qx, qy;
     int n = InterlockedExchange(&g_wheel, 0), z, dx = 0, dy = 0;
     DWORD now = timeGetTime(), dt = min(50, now - last);
     BYTE *map = g_world ? g_get_map(g_world, 0) : NULL;
     last = now;
+    int px = InterlockedExchange(&g_pan_x, 0), py = InterlockedExchange(&g_pan_y, 0);
     if (!map) return;
     if (n) {
         g_zoom_want = max(0, min(ZOOMS - 1, g_zoom + n));
@@ -1099,9 +1180,20 @@ static void zoom_and_scroll(void)
     for (z = g_zoom_want; z < ZOOMS - 1 && !map_fits(map, z); z++) ;
     if (z != g_zoom) show_zoom(map, z);
 
+    if (px || py) { /* the city moves exactly as far as the mouse */
+        qx += px * 2.0 / ZS;
+        qy += py * 2.0 / ZS;
+        scroll_to(map, MAP(0x6c) + (int)qx, MAP(0x70) + (int)qy);
+        qx -= (int)qx;
+        qy -= (int)qy;
+    }
+
     if (g_scroll_speed && !panel_is_open() && GetForegroundWindow() == g_wnd) {
-        dx = (GetAsyncKeyState(VK_RIGHT) < 0) - (GetAsyncKeyState(VK_LEFT) < 0);
-        dy = (GetAsyncKeyState(VK_DOWN) < 0) - (GetAsyncKeyState(VK_UP) < 0);
+#define HELD(k) (GetAsyncKeyState(k) < 0)
+        /* no letters while a name is being typed */
+        BOOL wasd = !*(DWORD *)g_a->typing && !HELD(VK_CONTROL) && !HELD(VK_MENU);
+        dx = (HELD(VK_RIGHT) || (wasd && HELD('D'))) - (HELD(VK_LEFT) || (wasd && HELD('A')));
+        dy = (HELD(VK_DOWN) || (wasd && HELD('S'))) - (HELD(VK_UP) || (wasd && HELD('W')));
     }
     if (!dx && !dy) { rx = ry = 0; return; }
     /* the speed is per interface pixel, so it looks the same at any zoom */
@@ -1193,9 +1285,22 @@ static void *detour(DWORD at, int n, void *repl)
     return t;
 }
 
+/* cnc-ddraw replaces our hook with its own when it starts. Ours has to come
+ * first: it turns the game's coordinates into those of the final picture. */
+static void hook_setcursor(void)
+{
+    void *old = hook_import("USER32.dll", "SetCursorPos", h_setcursor);
+    if (old && old != (void *)h_setcursor) o_setcursor = old;
+}
+
 void video_frame(void)
 {
     static int last_menu;
+    static DWORD checked;
+    if (GetTickCount() - checked > 500) {
+        checked = GetTickCount();
+        hook_setcursor();
+    }
     BOOL c = city_active();
     int menu = c ? *(int *)(*(BYTE **)g_a->menu + g_a->m_id) : 0;
     /* a newly opened screen has just painted its background over the hole */
@@ -1244,5 +1349,5 @@ void video_init(void)
     patch_mem(g_a->cursor_mode, "\x33\xff", 2);
     o_ddcreate = hook_import("DDRAW.dll", "DirectDrawCreate", h_ddcreate);
     o_register = hook_import("USER32.dll", "RegisterClassA", h_register);
-    o_setcursor = hook_import("USER32.dll", "SetCursorPos", h_setcursor);
+    hook_setcursor();
 }

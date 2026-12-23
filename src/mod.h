@@ -15,6 +15,7 @@ typedef struct {
     DWORD tip_call[2], item_call, cursor_call, cursor_path, cursor_mode;
     DWORD screen_w, menu;               /* global variables */
     DWORD m_active, m_view, m_id;       /* offsets inside the menu manager */
+    DWORD typing;                       /* global: the text field in use, or 0 */
 } addr_t;
 extern const addr_t *g_a;
 

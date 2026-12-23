@@ -50,7 +50,8 @@ The original moved cars and people once per drawn frame, so their speed depended
 | F10 | Mod settings |
 | Mouse wheel, numpad + and - | Zoom the city |
 | Ctrl + mouse wheel | Mouse pointer size |
-| Arrow keys, right mouse drag | Scroll the city |
+| W, A, S, D or arrow keys | Scroll the city |
+| Right or middle mouse drag | Scroll the city; hold Ctrl to go faster |
 
 Zoom and pointer size are remembered. Small maps stop zooming out once they fill the view.
 

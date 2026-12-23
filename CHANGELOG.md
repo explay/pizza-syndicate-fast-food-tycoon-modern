@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Fixed: the mouse pointer jumped when the city was dragged with the right button, and the city did not follow the mouse exactly
+- Fixed: the game could move the pointer to a wrong place on other occasions, too
+- New: scroll the city by dragging with the middle button, or with W, A, S and D
+
 ## 1.0.0
 
 First version.

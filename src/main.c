@@ -34,8 +34,8 @@ void cfg_save(const char *key, int value)
     WritePrivateProfileStringA("pizza-modern", key, v, ini);
 }
 
-/* Replace an imported function of the main executable. Returns the original. */
-void *hook_import(const char *dll, const char *name, void *repl)
+/* Where the main executable keeps the address of an imported function. */
+static void **import_slot(const char *dll, const char *name)
 {
     BYTE *base = (BYTE *)GetModuleHandleA(NULL);
     IMAGE_NT_HEADERS *nt = (void *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
@@ -48,16 +48,20 @@ void *hook_import(const char *dll, const char *name, void *repl)
         for (; n->u1.AddressOfData; n++, f++) {
             if (IMAGE_SNAP_BY_ORDINAL(n->u1.Ordinal)) continue;
             if (strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(base + n->u1.AddressOfData))->Name, name)) continue;
-            void *orig = (void *)f->u1.Function;
-            DWORD old;
-            VirtualProtect(&f->u1.Function, 4, PAGE_READWRITE, &old);
-            f->u1.Function = (DWORD)repl;
-            VirtualProtect(&f->u1.Function, 4, old, &old);
-            return orig;
+            return (void **)&f->u1.Function;
         }
     }
     mod_log("import not found: %s!%s", dll, name);
     return NULL;
+}
+
+/* Replace an imported function. Returns the original. */
+void *hook_import(const char *dll, const char *name, void *repl)
+{
+    void **slot = import_slot(dll, name);
+    void *orig = slot ? *slot : NULL;
+    if (slot && orig != repl) patch_mem((DWORD)slot, &repl, 4);
+    return orig;
 }
 
 HRESULT WINAPI proxy_DirectSoundCreate(const GUID *g, void **ds, void *outer)
