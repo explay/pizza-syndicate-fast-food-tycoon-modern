@@ -11,7 +11,7 @@ A widescreen, high frame rate and compatibility mod that makes the 1999 PC game 
 - City zoom from 50% to 200%, and an adjustable mouse pointer size
 - Up to 240 fps in the city and smoother scrolling, with traffic kept at its own speed
 
-![City view in widescreen](docs/screenshot.jpg)
+![The same city in the original 4:3 view and with the mod, in widescreen and zoomed out](docs/before-after.jpg)
 
 You need your own copy of the game. No game files are included, and `Pizza.exe` is never modified.
 
