@@ -1,18 +1,29 @@
-# Pizza Syndicate Mission CD po polsku
+# Spolszczenie Pizza Syndicate: Mission CD
 
-Nieoficjalne spolszczenie dodatku *Mission CD*. Znamy tylko jego niemieckie wydanie.
+Nieoficjalne polskie tłumaczenie niemieckiego dodatku *Mission CD* z dziesięcioma nowymi misjami.
 
-To narzędzie nie zawiera plików gry. Składa polską wersję z dwóch gier, które musisz mieć: polskiej 1.02 oraz niemieckiej z Mission CD. Teksty dziesięciu nowych misji (`texts.txt`) to nowe tłumaczenie, reszta pochodzi z twojej polskiej wersji.
+Nie ma tu żadnych plików gry. Skrypt tworzy polską wersję z tego, co już masz, więc potrzebujesz:
 
-1. Skopiuj folder niemieckiej gry. Narzędzie zmienia pliki w tej kopii.
-2. Uruchom `make-polish.cmd` i podaj oba foldery.
-3. Uruchom `Pizza_Mission.exe`. Gra nadal wymaga płyty Mission CD w napędzie.
+- polskiej wersji gry 1.02
+- niemieckiej wersji gry z dodatkiem Mission CD
 
-Oryginalne pliki zostają jako `*.german`. Przywraca je `make-polish.cmd -Undo`. Nowe filmy i reklamy radiowe pozostają po niemiecku.
+## Instalacja
 
-Nie udostępniaj gotowych plików: zawierają oryginalną grę.
+1. Zrób kopię folderu z niemiecką grą. Skrypt podmieni w niej kilka plików.
+2. Uruchom `make-polish.cmd`. Najpierw podaj folder z tą kopią, a potem folder z polską grą.
+3. Włóż płytę Mission CD do napędu albo zamontuj jej obraz i uruchom `Pizza_Mission.exe` z folderu z kopią.
 
-Licencja MIT obejmuje samo narzędzie. Gra i jej teksty należą do właścicieli praw, z którymi ten projekt nie jest związany. Poprawki do tłumaczenia są mile widziane: wystarczy zgłoszenie (issue) z numerem linii w `texts.txt`.
+Chcesz wrócić do niemieckiej wersji? Uruchom w wierszu poleceń `make-polish.cmd -Undo`.
+
+Nowe filmy i reklamy radiowe są nadal po niemiecku.
+
+## Poprawki
+
+Coś brzmi źle albo jest literówka? Wszystkie nowe teksty są w pliku `texts.txt`. Zgłoś poprawkę w zakładce Issues albo wyślij pull request.
+
+## Prawa autorskie
+
+Nie udostępniaj gotowej, spolszczonej wersji, bo zawiera ona pliki gry. Skrypt jest na licencji MIT, a prawa do gry i jej oryginalnych tekstów mają ich właściciele. To projekt fanowski, niezwiązany z twórcami ani wydawcą gry.
 
 ## In English
 

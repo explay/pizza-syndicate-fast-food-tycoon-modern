@@ -1,5 +1,5 @@
 name: Idea
-description: Suggest an improvement / Zaproponuj ulepszenie
+description: Suggest an improvement
 labels: [enhancement]
 body:
   - type: textarea

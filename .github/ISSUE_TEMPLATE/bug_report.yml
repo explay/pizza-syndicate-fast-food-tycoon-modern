@@ -1,5 +1,5 @@
 name: Bug report
-description: Something does not work / Coś nie działa
+description: Something does not work
 labels: [bug]
 body:
   - type: dropdown

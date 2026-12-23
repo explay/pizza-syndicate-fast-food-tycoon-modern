@@ -100,8 +100,20 @@ This is an unofficial fan project, not affiliated with or endorsed by the makers
 
 ## Po polsku
 
-Jak uruchomić *Pizza Syndicate* na Windows 11? Ten mod do gry z 1999 roku dodaje obsługę współczesnego Windowsa: prawdziwy obraz panoramiczny, przybliżanie miasta, do 240 kl./s i czystsza grafika. Działa z polską wersją 1.02. Potrzebujesz własnej kopii gry. Pobierz [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw/releases), skopiuj `ddraw.dll` oraz `dsound.dll`, `ddraw.ini` i `pizza-modern.ini` z tego moda do folderu gry i uruchom `Pizza.exe`. Ustawienia są pod F10. Spolszczenie dodatku Mission CD: [polish-mission](polish-mission/README.md).
+Dzięki temu modowi zagrasz w *Pizza Syndicate* z 1999 roku na Windows 11. Mod dodaje obraz panoramiczny, zoom w mieście i wygładzoną grafikę, a gra działa płynnie, nawet w 240 FPS. Obsługuje polską wersję 1.02.
+
+1. Pobierz [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw/releases) i skopiuj plik `ddraw.dll` do folderu z grą.
+2. Do tego samego folderu wrzuć `dsound.dll`, `ddraw.ini` i `pizza-modern.ini` z paczki z modem.
+3. Uruchom `Pizza.exe`. Ustawienia moda są pod klawiszem F10.
+
+Samej gry tu nie ma, musisz mieć własną kopię. Jeśli masz też niemiecki dodatek Mission CD, możesz go [spolszczyć](polish-mission/README.md).
 
 ## Auf Deutsch
 
-Mod für *Pizza Syndicate* (1999) unter Windows 11: echtes Breitbild, Zoom in der Stadt, bis zu 240 Bilder pro Sekunde und saubereres Bild. Unterstützt wird die deutsche Version mit Mission CD (`Pizza_Mission.exe`); die CD oder ihr Abbild muss eingelegt sein. Kopiere `ddraw.dll` aus [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw/releases) sowie `dsound.dll`, `ddraw.ini` und `pizza-modern.ini` aus diesem Mod in den Spielordner und starte das Spiel. F10 öffnet die Einstellungen.
+Mit dieser Mod läuft *Pizza Syndicate* von 1999 unter Windows 11: im Breitbild, mit Zoom in der Stadt, geglätteter Grafik und bis zu 240 FPS. Unterstützt wird die deutsche Version mit der Mission CD.
+
+1. [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw/releases) herunterladen und die `ddraw.dll` in den Spielordner kopieren.
+2. `dsound.dll`, `ddraw.ini` und `pizza-modern.ini` aus dem Download der Mod dazukopieren.
+3. `Pizza_Mission.exe` starten. Dafür muss die Mission CD eingelegt oder als Image gemountet sein.
+
+Mit F10 öffnest du die Einstellungen. Das Spiel selbst ist nicht enthalten.
