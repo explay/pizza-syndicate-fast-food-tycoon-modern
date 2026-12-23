@@ -13,15 +13,12 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Zoom 50-200% (`show_zoom`), limited by map size; pointer size (`compose_sprite`)
 - [x] Polish build: all main menus, magnifiers, city switching and restaurant tabs open correctly at 100% zoom
 - [x] English build: zoom, magnifiers, full screen view
-- [ ] Zoom inside restaurants, clicking and dragging while zoomed, Ctrl + wheel
 - [x] German Mission CD build (`Pizza_Mission.exe`, 1,447,424 bytes): intro, menus, city, zoom and full screen view work; needs its disc or a mounted image.
 - [x] 32-bit output and clean-up filter (`smooth.c`): dedither, soft shadow dots (city only), doubled with blended edges; only changed rows are redone, on up to 8 threads. The game still draws in 16-bit
 - [x] Start animation (`intro.c`) replaces the function that contains `push SRCAND`; it is found by its bytes, no address table. It has its own thread because the Mission CD build only handles messages of its main window
 - [x] Processor cores (`game_free_cores`, `h_thread`): cnc-ddraw with `singlecpu=true` pins the whole process to core 0. Only the game's own threads stay there now; the workers and the renderer use the rest
 - [x] Frame limiter (`h_sleep`): the main loop sleeps only for the rest of the frame
 - [x] Original 4:3 view (`widescreen=0`)
-- [ ] Popups over the city view, menu 0x385 (view bottom becomes 0x178), dragging furniture, intro videos, saving
-- [ ] Compare traffic speed with the original; the `traffic_hz` default is an estimate
 - [x] Settings panel on F10 (`panel.c`), drawn with GDI over the final picture
 
 ## cnc-ddraw settings that matter

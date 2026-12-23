@@ -64,7 +64,7 @@ Leave `singlecpu=true` in `ddraw.ini`. The mod keeps the game itself on one proc
 
 ## Problems and questions
 
-**Does Pizza Syndicate / Fast Food Tycoon work on Windows 11?** Yes, with this mod and cnc-ddraw. Windows 10 should work too but has not been tested.
+**Does Pizza Syndicate / Fast Food Tycoon work on Windows 11?** Yes, with this mod and cnc-ddraw.
 
 **Black screen?** Set `renderer=opengl` in `ddraw.ini`, or `renderer=gdi` if that does not help.
 
@@ -72,11 +72,9 @@ Leave `singlecpu=true` in `ddraw.ini`. The mod keeps the game itself on one proc
 
 **The mouse pointer is too big or too small?** Hold Ctrl and turn the mouse wheel.
 
+**Found a problem?** Set `log=1` in `pizza-modern.ini`, repeat it, and [open an issue](https://github.com/explay/pizza-syndicate-fast-food-tycoon-modern/issues/new/choose) with `pizza-modern.log`.
+
 **Where can I get the game?** This project cannot help with that; you need your own copy.
-
-## Not fully tested yet
-
-Clicking buildings while zoomed in, moving furniture inside restaurants, saving, and very long sessions. Use a new save slot the first time, and please report problems with `log=1` set and `pizza-modern.log` attached.
 
 ## Build
 
