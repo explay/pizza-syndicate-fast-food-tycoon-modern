@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New: sharp text. Letters are drawn in the full resolution, at the same size and place as before. Switch it off with "Sharp text" on F10
+- Fixed: a second mouse pointer appeared while the settings panel was open
+
 ## 1.0.2
 
 - Polish Mission CD: people in the game now have the names from the Polish version. Run `make-polish.cmd` again to get them; the mod itself has not changed

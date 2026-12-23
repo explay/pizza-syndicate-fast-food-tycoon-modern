@@ -201,6 +201,7 @@ void game_init(void)
     o_sleep = hook_import("KERNEL32.dll", "Sleep", h_sleep);
     o_thread = hook_import("KERNEL32.dll", "CreateThread", h_thread);
     video_init();
+    text_init();
     intro_init();
     if (cfg_int("log", 0)) {
         o_flip = (flip_t)patch_call(g_a->flip_call, h_flip);

@@ -15,6 +15,7 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] English build: zoom, magnifiers, full screen view
 - [x] German Mission CD build (`Pizza_Mission.exe`, 1,447,424 bytes): intro, menus, city, zoom and full screen view work; needs its disc or a mounted image.
 - [x] 32-bit output and clean-up filter (`smooth.c`): dedither, soft shadow dots (city only), doubled with blended edges; only changed rows are redone, on up to 8 threads. The game still draws in 16-bit
+- [x] Sharp text (`text.c`): the function that draws one letter is found by its bytes, no address table. Letters are remembered with the pixels below them, taken off a copy of the interface and drawn again at twice the size. Fonts made from Comic Sans MS (all Polish ones, two of the seven English/German ones) use the Windows font, the others are enlarged
 - [x] Start animation (`intro.c`) replaces the function that contains `push SRCAND`; it is found by its bytes, no address table. It has its own thread because the Mission CD build only handles messages of its main window
 - [x] Processor cores (`game_free_cores`, `h_thread`): cnc-ddraw with `singlecpu=true` pins the whole process to core 0. Only the game's own threads stay there now; the workers and the renderer use the rest
 - [x] Frame limiter (`h_sleep`): the main loop sleeps only for the rest of the frame
@@ -35,6 +36,8 @@ With cnc-ddraw, `renderer=auto` selects Direct3D 9, which displayed nothing in b
 `.res`: int32 size of the index, int32 number of files, `Software2000`, then per file: name, 0, int32 size, int32 offset; then the data. `mission.res` overrides `language.res`.
 `language.ldf`: int32 count, then texts ending with 0. German and English have the same order; the Polish release moved six texts (see `Get-PolishIndex` in `polish-mission/make-polish.ps1`).
 `.rec` (menus): texts are addressed by offset; the length of the help text block comes right before it.
+
+`.fnt`: 224 letters from code 32: width in bytes (2 per pixel), height, x offset, y offset (224 bytes each), int16 data size (448 bytes), advance (224 bytes), int16 line height, int16 ascent, then the data: 0 + n = n clear pixels, otherwise coverage 1-15.
 
 ## Addresses (Polish build)
 | Address | Meaning |

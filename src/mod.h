@@ -40,6 +40,13 @@ void video_set_smooth(int on);
 void game_set_fps(int fps);
 void game_set_traffic(int hz);
 
+/* sharp text */
+void text_init(void);
+void text_set(int on);
+void text_surfaces(const void *a, const void *b);
+void text_lift(WORD *s, int pitch, int w, int h, BOOL tip);
+void text_draw(DWORD *d, int pitch, int w, int h, BOOL tip, BOOL (*place)(int *x, int *y));
+
 BOOL panel_is_open(void);
 BOOL panel_message(UINT m, WPARAM wp, int x, int y);
 void panel_draw(DWORD *d, int pitch, int w, int h);
@@ -61,6 +68,7 @@ void run_parallel(void (*job)(int part, int parts));
 DWORD call_target(DWORD site);
 DWORD patch_call(DWORD site, void *repl);
 void patch_mem(DWORD addr, const void *src, int n);
+void *detour(DWORD at, int n, void *repl);
 #endif
 
 

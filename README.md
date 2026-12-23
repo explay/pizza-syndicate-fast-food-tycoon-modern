@@ -7,6 +7,7 @@ A widescreen, high frame rate and compatibility mod that makes the 1999 PC game 
 - Starts without the installer or administrator rights
 - True widescreen: the city and restaurant views show more of the map; menus stay 4:3 and centred
 - Cleaner picture in 32-bit colour: no dither patterns in the menus, softer shadows, smooth edges and letters. The artwork itself is unchanged, and it can be switched off
+- Sharp, readable text in the full resolution, in the style of the original
 - The "bites out of the desktop" start animation covers the whole screen again
 - City zoom from 50% to 200%, and an adjustable mouse pointer size
 - Up to 240 fps in the city and smoother scrolling, with traffic kept at its own speed
@@ -57,7 +58,7 @@ Zoom and pointer size are remembered. Small maps stop zooming out once they fill
 
 ## Options
 
-Press F10 in the game, or edit `pizza-modern.ini`: `widescreen`, `max_fps`, `traffic_hz`, `zoom`, `cursor_size`, `scroll_speed`, `smooth_graphics`, `start_animation`, `log`.
+Press F10 in the game, or edit `pizza-modern.ini`: `widescreen`, `max_fps`, `traffic_hz`, `zoom`, `cursor_size`, `scroll_speed`, `smooth_graphics`, `sharp_text`, `start_animation`, `log`.
 
 `ddraw.ini`: use `fullscreen=false` for a normal window. Ctrl+Tab releases the mouse pointer.
 

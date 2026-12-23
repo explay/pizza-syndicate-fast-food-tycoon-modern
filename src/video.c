@@ -106,6 +106,7 @@ static ATOM (WINAPI *o_register)(const WNDCLASSA *);
 static BOOL (WINAPI *o_setcursor)(int, int);
 static WNDPROC o_wndproc;
 static BOOL g_test;
+static void ui_to_screen(int *px, int y);
 static HWND volatile g_wnd;
 
 static WORD *lock(S *s, int *pitch)
@@ -496,16 +497,29 @@ static void enlarge(DWORD *d, int dp, const WORD *s, int sp)
     run_parallel(assemble);
 }
 
+static int g_tip_x, g_tip_y; /* where the tooltip is in the final picture */
+static BOOL place_tip(int *x, int *y)
+{
+    *x = g_tip_x + *x * OS;
+    *y = g_tip_y + *y * OS;
+    return TRUE;
+}
+
 /* Tooltips are placed relative to the cursor, so they can cross panel borders.
  * The game draws them into the scratch strip; paste them in one piece. */
 static void compose_tip(DWORD *d, int dp, const WORD *s, int sp)
 {
+    static WORD plain[H][TIP];
     int w = 0, h = 0, x, y;
     s += g_gw;
+    for (int j = 0; j < H; j++) memcpy(plain[j], s + j * sp, sizeof plain[j]);
+    s = plain[0];
+    sp = TIP;
     for (int j = 0; j < H; j++)
         for (int i = TIP - 1; i >= 0; i--)
             if (s[j * sp + i] != KEY) { w = max(w, i + 1); h = j + 1; break; }
     if (!w) return;
+    text_lift(plain[0], TIP, w, h, TRUE);
     layer_update(&g_ltip, s, sp, w, h, FALSE, TRUE);
     x = max(0, min((g_out - w) * OS, g_out_x + g_tip_dx * OS));
     y = g_out_y + g_tip_dy * OS;
@@ -516,6 +530,9 @@ static void compose_tip(DWORD *d, int dp, const WORD *s, int sp)
         for (int i = 0; i < w * OS; i++)
             if (s[j / OS * sp + i / OS] != KEY) d[(y + j) * dp + x + i] = c[i];
     }
+    g_tip_x = x;
+    g_tip_y = y;
+    text_draw(d, dp, g_out * OS, H * OS, TRUE, place_tip);
 }
 
 /* Paste the cursor or the dragged item, scaled by pct / 100 output pixels.
@@ -586,6 +603,16 @@ static void dump(const void *s, int pitch, int w, int h, int bytes, const char *
     fclose(o);
 }
 
+/* Where a spot of the interface is in the final picture. */
+static BOOL place_text(int *x, int *y)
+{
+    if (g_city && g_full && !SHOWN(*x, *y)) return FALSE;
+    ui_to_screen(x, *y);
+    *x *= OS;
+    *y *= OS;
+    return TRUE;
+}
+
 static WORD *g_sb, *g_sf;
 static int g_sbp, g_sfp;
 static void swap_rows(int part, int parts)
@@ -603,6 +630,8 @@ static void swap_rows(int part, int parts)
         }
     }
 }
+
+static WORD g_plain[H][UI_W]; /* the interface without its text */
 
 static void present(BOOL swap)
 {
@@ -623,9 +652,12 @@ static void present(BOOL swap)
             run_parallel(swap_rows);
         }
         stage(2);
-        compose(g_ui[0], MAXW, f, fp);
+        for (int y = 0; y < H; y++) memcpy(g_plain[y], f + y * fp, UI_W * 2);
+        text_lift(g_plain[0], UI_W, UI_W, H, FALSE);
+        compose(g_ui[0], MAXW, g_plain[0], UI_W);
         stage(3);
         enlarge(r, rp, f, fp);
+        text_draw(r, rp, g_out * OS, H * OS, FALSE, place_text);
         stage(6);
         panel_draw(r, rp, g_out * OS, H * OS);
         /* The strips keep their content until the game draws them again. */
@@ -749,8 +781,10 @@ static HRESULT WINAPI h_create(IDirectDraw *dd, DDSURFACEDESC *d, S **out, IUnkn
     o_bltfast = swap_slot(f, 7, h_bltfast);
     o_lock = (*(void ***)f)[25];
     o_unlock = swap_slot(f, 32, h_unlock);
-    if ((px = lock(f, &p))) { fill(px, p, UI_W, 0, g_sw, g_gh); o_unlock(f, NULL); }
-    if ((px = lock(b, &p))) { fill(px, p, UI_W, 0, g_sw, g_gh); o_unlock(b, NULL); }
+    const void *mem[2] = { NULL, NULL };
+    if ((mem[0] = px = lock(f, &p))) { fill(px, p, UI_W, 0, g_sw, g_gh); o_unlock(f, NULL); }
+    if ((mem[1] = px = lock(b, &p))) { fill(px, p, UI_W, 0, g_sw, g_gh); o_unlock(b, NULL); }
+    text_surfaces(mem[0], mem[1]);
     g_back = b;
     g_front = f;
     *out = f;
@@ -967,6 +1001,10 @@ static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     if (g_test && m >= WM_APP && m < WM_APP + 0x400) m -= WM_APP;
     BOOL was_open = panel_is_open(), mouse = m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK;
     int ox = (short)LOWORD(lp), oy = (short)HIWORD(lp);
+    /* The game hides the Windows pointer each time the mouse moves. It does not
+     * see all of the moves, so do it here, or there would be two pointers. */
+    if (m == WM_MOUSEMOVE) SetCursor(NULL);
+    if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) { SetCursor(NULL); return TRUE; }
     if (panel_message(m, wp, ox, oy)) {
         if (mouse) {
             g_out_x = max(0, min(g_out * OS - 1, ox));
@@ -1273,7 +1311,7 @@ static void THISCALL h_cursor(void *s, void *surface, int x, int y)
 }
 
 /* Hook a function entry whose first n bytes are position independent. */
-static void *detour(DWORD at, int n, void *repl)
+void *detour(DWORD at, int n, void *repl)
 {
     BYTE *t = VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     BYTE j[5] = { 0xe9 };
