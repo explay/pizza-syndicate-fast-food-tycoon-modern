@@ -1,0 +1,65 @@
+# Development notes
+
+Main target: `Pizza.exe` 1.02 (Polish build, 1,426,432 bytes, linked 2000-01-25, base 0x400000, no relocations). The English build is supported too, see Builds.
+Nothing on disk is patched. `dsound.dll` is a proxy that patches the running game; cnc-ddraw (`ddraw.dll`) does the output.
+
+## Status
+- [x] Polish 1.02 and English builds: start, menus, widescreen city, 160-200 fps, borderless fullscreen with OpenGL, real mouse
+- [x] Bottom bar: icons spread over the full width; a copy of the unlit bar is widened and lit icons are drawn on top (`bottom_bar`, `lit_icons`)
+- [x] 4:3 screens: sides filled with a blurred reflection (`side_fill`)
+- [x] Cursor, dragged item and tooltip are separate overlays; drawing mode 4 is disabled because it bypasses them
+- [x] Pointer confined to the game when it comes to the front (`confine_pointer`)
+- [x] Output at twice the interface resolution (`OS`); the city is scaled separately (`enlarge`)
+- [x] Zoom 50-200% (`show_zoom`), limited by map size; pointer size (`compose_sprite`)
+- [x] Polish build: all main menus, magnifiers, city switching and restaurant tabs open correctly at 100% zoom
+- [x] English build: zoom, magnifiers, full screen view
+- [ ] Zoom inside restaurants, clicking and dragging while zoomed, Ctrl + wheel
+- [x] German Mission CD build (`Pizza_Mission.exe`, 1,447,424 bytes): intro, menus, city, zoom and full screen view work; needs its disc or a mounted image.
+- [x] 32-bit output and clean-up filter (`smooth.c`): dedither, soft shadow dots (city only), doubled with blended edges; only changed rows are redone, on up to 8 threads. The game still draws in 16-bit
+- [x] Start animation (`intro.c`) replaces the function that contains `push SRCAND`; it is found by its bytes, no address table. It has its own thread because the Mission CD build only handles messages of its main window
+- [x] Processor cores (`game_free_cores`, `h_thread`): cnc-ddraw with `singlecpu=true` pins the whole process to core 0. Only the game's own threads stay there now; the workers and the renderer use the rest
+- [x] Frame limiter (`h_sleep`): the main loop sleeps only for the rest of the frame
+- [x] Original 4:3 view (`widescreen=0`)
+- [ ] Popups over the city view, menu 0x385 (view bottom becomes 0x178), dragging furniture, intro videos, saving
+- [ ] Compare traffic speed with the original; the `traffic_hz` default is an estimate
+- [x] Settings panel on F10 (`panel.c`), drawn with GDI over the final picture
+
+## cnc-ddraw settings that matter
+`maxgameticks=-1` (default 0 caps the game at 60 fps), `windowed=true`, `fullscreen=true` for borderless, `maintas=true`.
+
+## Builds
+The tables of addresses live in `src/game.c` (`k_builds`). The English build (1,424,384 bytes) is the same code at shifted addresses; menu manager fields after about +0x1d1f0 are 8 bytes further. New builds were mapped by matching unique 12-instruction sequences between disassemblies.
+
+With cnc-ddraw, `renderer=auto` selects Direct3D 9, which displayed nothing in borderless fullscreen on the test PC (also with widescreen off). OpenGL and GDI work.
+
+## Resource files
+`.res`: int32 size of the index, int32 number of files, `Software2000`, then per file: name, 0, int32 size, int32 offset; then the data. `mission.res` overrides `language.res`.
+`language.ldf`: int32 count, then texts ending with 0. German and English have the same order; the Polish release moved six texts (see `Get-PolishIndex` in `polish-mission/make-polish.ps1`).
+`.rec` (menus): texts are addressed by offset; the length of the help text block comes right before it.
+
+## Addresses (Polish build)
+| Address | Meaning |
+|---|---|
+| 0x54ddc8 / 0x54ddcc | screen width / height variables (`DEBUG` switch sets 1024x768) |
+| 0x55f1e0 | "app active" flag; cleared if WM_DISPLAYCHANGE does not match the size above |
+| 0x561ca4 | menu manager; +0x1d1fc view active, +0x1d214 view rect, +0x1d260 menu id |
+| 0x55a47c | game world; +0x3af4 view rect |
+| 0x4751d0, 0x475030 | set view rect (thiscall l,t,r,b) |
+| 0x474d80 | render city, called from 0x4a40f7 |
+| 0x431ee0 | move cars/people, once per rendered frame |
+| map +0x6c/+0x70, +0xcf7c | scroll position, view rect; *(map+0xcf78)+0x5b96 = 0 forces a full redraw |
+| 0x561c90 | "scrolled" flag, updates the small map |
+| 0x435be0 / 0x435d40 | set scroll / scroll by delta (right mouse drag, 0x561c80/88) |
+| 0x4a34e0 | present: cursor, tooltip, flip (0x482c60) |
+| 0x452757 | main loop Sleep(20); Sleep(1) while dragging |
+| 0x49e800 | cursor thread, 20 ms wait |
+| 0x4a4860 | window procedure |
+
+Command line: `AUTOLOAD` (load last save), `DEBUG`, `NOSOUND`, `NOVIDEO`, `JUSTGO`.
+
+## Testing
+With `log=1` the log shows once a second how long each stage of a frame takes, in microseconds. "game" is everything outside the mod, including the wait of the frame limiter.
+
+`test_input=1` accepts mouse messages posted as WM_APP + message; `dump=1` writes the raw game surface and the final picture.
+
+cnc-ddraw fakes window size, clip area and cursor position for code inside the game process, even through GetProcAddress. Check those from another process.

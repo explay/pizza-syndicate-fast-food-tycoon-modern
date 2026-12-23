@@ -1,0 +1,4 @@
+LIBRARY dsound
+EXPORTS
+    DirectSoundCreate=proxy_DirectSoundCreate@12 @1
+

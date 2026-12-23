@@ -1,0 +1,1248 @@
+/* Widescreen compositor.
+ *
+ * The game keeps drawing its 800x600 interface at the left of an oversized
+ * surface. The city view is redirected to a hidden area on the right of that
+ * surface, where it can be as large as we like. On every flip the final picture
+ * is assembled as: left panel | wide city view | right panel. Screens without
+ * a city view are centred. Mouse coordinates are mapped the same way.
+ *
+ * The final picture has OS times the resolution of the interface. The city is
+ * scaled separately, so zooming out shows more of it without losing detail. */
+#include "mod.h"
+#include <mmsystem.h>
+#include <ddraw.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define THISCALL __attribute__((thiscall))
+#define UI_W 800
+#define H 600
+/* city view inside the original interface */
+#define HL 85
+#define HT 67
+#define HR 625
+#define HB 523
+#define VH (HB - HT)
+#define OS 2                /* output pixels per interface pixel */
+#define MAXW 1600           /* widest supported interface */
+#define PAD 64              /* spare room around the relocated view */
+#define VX (UI_W + PAD)
+#define TIP 400             /* scratch strip where tooltips are drawn */
+#define KEY 0x0020          /* "nothing drawn here"; almost black */
+#define CUR 320             /* size of the scratch squares for cursor and dragged item */
+#define CUT_TOP 330         /* column where the top bar is widened */
+#define CUT_RIM 560         /* ... and the rim above the icon panel */
+#define HP 537              /* top row of the icon panel in the bottom bar */
+#define GAPS 6
+#define CLOCK 340           /* the icon panel is between the clock ... */
+#define PANEL_END 762       /* ... and the help button */
+
+/* The icon panel is widened between its seven icons. A lit icon is larger than
+ * a plain one and overlaps the gaps, so it is drawn separately on top. */
+static const int k_gap[GAPS] = { 410, 470, 530, 592, 650, 694 };
+static const int k_lit[GAPS + 1][2] = { /* extent of the lit icons */
+    { 344, 412 }, { 407, 474 }, { 466, 533 }, { 526, 593 }, { 586, 649 }, { 646, 695 }, { 687, 760 }
+};
+static BOOL g_lit[GAPS + 1];
+static WORD g_idle[H - HB][UI_W]; /* the bottom bar without any lit icon */
+static int g_idle_menu = -1;      /* the screen it was taken from */
+
+static int g_extra;         /* additional width, 0 = 4:3 */
+static int g_out, g_gw, g_sw, g_vw; /* interface, game, surface, view width */
+static int g_gh;            /* game surface height */
+
+/* Zoom steps in half output pixels per city pixel; all of them scale evenly. */
+static const int k_zoom[] = { 2, 3, 4, 6, 8 };
+#define ZOOMS 5
+static int g_zoom_want = 2; /* what the player chose */
+static int g_zoom = 2;      /* what is shown; small maps cannot be zoomed out */
+#define ZS k_zoom[g_zoom]
+static volatile LONG g_wheel; /* zoom steps not handled yet */
+static int g_cursor_pct = 100;
+static int g_scroll_speed;  /* arrow keys, interface pixels per second */
+static BOOL g_tip;
+static int g_rekey;         /* clear the hole for this many frames */
+static int g_hole = HB;     /* its bottom; popups may sit below */
+
+/* The first magnifier shows the city on the whole screen, with one button that
+ * moves into the corner. The game still draws parts of its hidden interface;
+ * only the button and popups in the middle are used. */
+static BOOL g_full;
+#define X0 (g_full ? 0 : HL)
+#define Y0 (g_full ? 0 : HT)
+#define VIEW_W (g_full ? g_out : g_vw)
+#define VIEW_H (g_full ? H : VH)
+#define U0 (g_full ? 0 : HL)            /* interface columns above the view */
+#define U1 (g_full ? UI_W : HR)
+#define CORNER(x, y) (g_full && (x) >= CX && (y) >= CY)
+#define CX 700
+#define CY 520
+static WORD g_under[H - CY][UI_W - CX]; /* the interface below the button */
+#define SHOWN(x, y) (CORNER(x, y) || ((x) >= HL && (x) < HR && (y) >= HT && (y) < HB))
+static int g_tip_dx, g_tip_dy;
+static BOOL g_city, g_was_city;
+static int g_cur_x, g_cur_y; /* pointer in game coordinates */
+static int g_out_x, g_out_y; /* and in the final picture */
+static BOOL g_pass;          /* the game has drawn cursor or tooltip, not shown yet */
+static BOOL g_cur_on, g_item_on; /* ... and which of them */
+static CRITICAL_SECTION g_cs;
+static BYTE g_mask[H][UI_W]; /* interface pixels lying on top of the view */
+static BYTE g_covered[H];    /* does the row have any? */
+static WORD g_ui[H][MAXW];   /* the picture without the city */
+
+typedef IDirectDrawSurface S;
+static S *g_front, *g_back, *g_rfront, *g_rback;
+
+static HRESULT (WINAPI *o_ddcreate)(GUID *, IDirectDraw **, IUnknown *);
+static HRESULT (WINAPI *o_setmode)(IDirectDraw *, DWORD, DWORD, DWORD);
+static HRESULT (WINAPI *o_create)(IDirectDraw *, DDSURFACEDESC *, S **, IUnknown *);
+static HRESULT (WINAPI *o_flip)(S *, S *, DWORD);
+static HRESULT (WINAPI *o_attached)(S *, DDSCAPS *, S **);
+static HRESULT (WINAPI *o_blt)(S *, RECT *, S *, RECT *, DWORD, DDBLTFX *);
+static HRESULT (WINAPI *o_bltfast)(S *, DWORD, DWORD, S *, RECT *, DWORD);
+static HRESULT (WINAPI *o_lock)(S *, RECT *, DDSURFACEDESC *, DWORD, HANDLE);
+static HRESULT (WINAPI *o_unlock)(S *, void *);
+static ATOM (WINAPI *o_register)(const WNDCLASSA *);
+static BOOL (WINAPI *o_setcursor)(int, int);
+static WNDPROC o_wndproc;
+static BOOL g_test;
+static HWND volatile g_wnd;
+
+static WORD *lock(S *s, int *pitch)
+{
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    if (FAILED(o_lock(s, NULL, &d, DDLOCK_WAIT, NULL))) return NULL;
+    *pitch = d.lPitch / 2;
+    return d.lpSurface;
+}
+
+/* The real screen is 32-bit, the game's own surfaces stay 16-bit. */
+static DWORD *lock32(S *s, int *pitch)
+{
+    DWORD *p = (DWORD *)lock(s, pitch);
+    *pitch /= 2;
+    return p;
+}
+
+static void fill(WORD *p, int pitch, int x0, int y0, int x1, int y1)
+{
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) p[y * pitch + x] = KEY;
+}
+
+/* Is the game showing the relocated city view right now? */
+static BOOL city_active(void)
+{
+    BYTE *menu = *(BYTE **)g_a->menu;
+    return menu && *(int *)(menu + g_a->m_active) && *(int *)(menu + g_a->m_view) == VX;
+}
+
+#define FADE 6
+/* a * (n - t) / n + b * t / n */
+static WORD mix(WORD a, WORD b, int t, int n)
+{
+    int r = ((a >> 11) * (n - t) + (b >> 11) * t + n / 2) / n;
+    int g = ((a >> 5 & 63) * (n - t) + (b >> 5 & 63) * t + n / 2) / n;
+    int l = ((a & 31) * (n - t) + (b & 31) * t + n / 2) / n;
+    return (WORD)(r << 11 | g << 5 | l);
+}
+
+/* One row of a horizontal bar, widened by mirroring a plain stretch of it. */
+static void bar(WORD *d, const WORD *s, int cut, int n)
+{
+    memcpy(d, s, cut * 2);
+    /* stretch the tile slightly so that a whole number of them fits */
+    int tiles = max(1, (g_extra + n) / (2 * n));
+    for (int i = 0; i < g_extra; i++) {
+        int k = i * tiles * 2 * n / g_extra % (2 * n);
+        d[cut + i] = s[cut - 1 - (k < n ? k : 2 * n - 1 - k)];
+    }
+    memcpy(d + cut + g_extra, s + cut, (UI_W - cut) * 2);
+}
+
+/* How far the piece of the icon panel after gap i is moved. */
+static int shift_after(int i)
+{
+    return i < 0 ? 0 : g_extra * (i + 1) / GAPS & ~1;
+}
+
+static int gap_end(int i)
+{
+    return k_gap[i] + shift_after(i);
+}
+
+static int chroma(WORD c)
+{
+    return abs((c >> 11) - (c & 31)) + abs((c >> 11) - (c >> 6 & 31));
+}
+
+/* Find the lit icons; plain ones are grey. Without any, remember the bar. */
+static void find_lit(const WORD *s, int sp)
+{
+    int total = 0;
+    for (int i = 0; i <= GAPS; i++) {
+        int n = 0, mid = (k_lit[i][0] + k_lit[i][1]) / 2;
+        for (int y = HP + 8; y < H - 10; y += 2)
+            for (int x = mid - 14; x < mid + 14; x += 2) n += chroma(s[y * sp + x]) > 8;
+        g_lit[i] = n > 20;
+        total += n;
+    }
+    if (total) return;
+    for (int y = HB; y < H; y++) memcpy(g_idle[y - HB], s + y * sp, UI_W * 2);
+    g_idle_menu = *(int *)(*(BYTE **)g_a->menu + g_a->m_id);
+}
+
+/* Draw the pixels of lit icons, i.e. all that differs from the plain bar. */
+static void lit_icons(WORD *d, const WORD *s, const WORD *idle, int count)
+{
+    for (int i = 0; i < count; i++) {
+        if (!g_lit[i]) continue;
+        int a = max(CLOCK, k_lit[i][0] - 4), b = min(PANEL_END, k_lit[i][1] + 4), to = shift_after(i - 1);
+        if (i && g_lit[i - 1]) a = k_gap[i - 1];
+        if (i < GAPS && g_lit[i + 1]) b = k_gap[i];
+        for (int x = a; x < b; x++) if (s[x] != idle[x]) d[x + to] = s[x];
+    }
+}
+
+static int by_value(const void *a, const void *b)
+{
+    return *(const WORD *)a - *(const WORD *)b;
+}
+
+/* The plain panel texture in this row. Its columns alternate; the median of
+ * the samples between the icons ignores the shadows they cast. */
+static void panel_texture(WORD *t, const WORD *s)
+{
+    for (int k = 0; k < 4; k++) {
+        WORD v[GAPS * 4];
+        int n = 0;
+        for (int i = 0; i < GAPS; i++)
+            for (int x = k_gap[i] - 8; x < k_gap[i] + 8; x++)
+                if ((x & 3) == k) v[n++] = s[x];
+        qsort(v, n, sizeof *v, by_value);
+        t[k] = v[n / 2];
+    }
+}
+
+/* Bottom bar: icons keep their size and are spread over the whole width. */
+static void bottom_bar(WORD *d, const WORD *s, int y)
+{
+    BOOL have = g_idle_menu >= 0;
+    const WORD *idle = have ? g_idle[y - HB] : s;
+    WORD t[UI_W], tex[4];
+    memcpy(t, s, sizeof t);
+    if (y < HP) {
+        /* the rim above the panel; only the tips of lit icons reach into it.
+         * The last two icons are next to the side panel, which varies. */
+        int menu = *(int *)(*(BYTE **)g_a->menu + g_a->m_id);
+        int count = menu == g_idle_menu ? GAPS : GAPS - 1;
+        for (int i = 0; i < count; i++)
+            if (g_lit[i]) memcpy(t + k_lit[i][0] - 4, idle + k_lit[i][0] - 4, (k_lit[i][1] - k_lit[i][0] + 8) * 2);
+        bar(d, t, CUT_RIM, 40);
+        if (have) lit_icons(d, s, idle, count);
+        return;
+    }
+    memcpy(t + CLOCK, idle + CLOCK, (PANEL_END - CLOCK) * 2);
+    panel_texture(tex, t);
+    for (int i = 0; i < GAPS; i++) /* icon shadows fade out towards the gaps */
+        for (int k = 0; k < FADE; k++) {
+            int l = k_gap[i] - 1 - k, q = k_gap[i] + k;
+            t[l] = mix(tex[l & 3], t[l], k + 1, FADE + 1);
+            t[q] = mix(tex[q & 3], t[q], k + 1, FADE + 1);
+        }
+    int from = 0, to = 0;
+    for (int i = 0; i < GAPS; i++) {
+        memcpy(d + to, t + from, (k_gap[i] - from) * 2);
+        for (int x = to + k_gap[i] - from; x < gap_end(i); x++) d[x] = tex[x & 3];
+        from = k_gap[i];
+        to = gap_end(i);
+    }
+    memcpy(d + to, t + from, (UI_W - from) * 2);
+    if (have) lit_icons(d, s, idle, GAPS + 1);
+}
+
+/* Fill the side areas of a 4:3 screen with a dimmed, blurred reflection. */
+#define Q 4
+#define BW (400 / Q + 2)
+#define BH (H / Q)
+static void side_fill(WORD *d, int dp, const WORD *s, int sp, int right)
+{
+    static int a[BH][BW][3], t[BH][BW][3];
+    int half = right ? g_out - UI_W - g_extra / 2 : g_extra / 2;
+    int w = min(BW, half / Q + 2), rad = 8;
+    for (int y = 0; y < BH; y++)
+        for (int x = 0; x < w; x++) {
+            int sum[3] = { 0, 0, 0 };
+            for (int j = 0; j < Q; j++)
+                for (int i = 0; i < Q; i++) {
+                    int u = x * Q + i;
+                    WORD c = s[(y * Q + j) * sp + (right ? UI_W - 1 - u : u)];
+                    sum[0] += c >> 11; sum[1] += c >> 5 & 63; sum[2] += c & 31;
+                }
+            for (int k = 0; k < 3; k++) a[y][x][k] = sum[k] * 16;
+        }
+    for (int pass = 0; pass < 2; pass++) {
+        for (int k = 0; k < 3; k++) {
+            for (int y = 0; y < BH; y++) {
+                int n = 0;
+                for (int i = -rad; i <= rad; i++) n += a[y][max(0, min(w - 1, i))][k];
+                for (int x = 0; x < w; x++) {
+                    t[y][x][k] = n / (2 * rad + 1);
+                    n += a[y][min(w - 1, x + rad + 1)][k] - a[y][max(0, x - rad)][k];
+                }
+            }
+            for (int x = 0; x < w; x++) {
+                int n = 0;
+                for (int i = -rad; i <= rad; i++) n += t[max(0, min(BH - 1, i))][x][k];
+                for (int y = 0; y < BH; y++) {
+                    a[y][x][k] = n / (2 * rad + 1);
+                    n += t[min(BH - 1, y + rad + 1)][x][k] - t[max(0, y - rad)][x][k];
+                }
+            }
+        }
+    }
+    for (int y = 0; y < H; y++) {
+        int v = max(0, y * 2 - Q + 1), y0 = v / (2 * Q), fy = v % (2 * Q), y1 = min(BH - 1, y0 + 1);
+        WORD *row = d + y * dp + (right ? g_extra / 2 + UI_W : half - 1);
+        for (int x = 0; x < half; x++) {
+            int u = max(0, x * 2 - Q + 1), x0 = min(w - 1, u / (2 * Q)), fx = u % (2 * Q), x1 = min(w - 1, x0 + 1);
+            int dim = 190 - 110 * x / half, c[3]; /* of 256 */
+            /* ordered dither hides the 16 bit colour steps */
+            static const int k_dither[4][4] = { {0,8,2,10}, {12,4,14,6}, {3,11,1,9}, {15,7,13,5} };
+            for (int k = 0; k < 3; k++) {
+                int p = a[y0][x0][k] * (2 * Q - fx) + a[y0][x1][k] * fx;
+                int q = a[y1][x0][k] * (2 * Q - fx) + a[y1][x1][k] * fx;
+                c[k] = (((p * (2 * Q - fy) + q * fy) / (4 * Q * Q) * dim >> 8) + k_dither[y & 3][x & 3] * 16) >> 8;
+            }
+            row[right ? x : -x] = (WORD)(min(31, c[0]) << 11 | min(63, c[1]) << 5 | min(31, c[2]));
+        }
+    }
+}
+
+static const WORD *g_src;
+static int g_src_pitch;
+
+static void compose_city(int part, int parts)
+{
+    int half = g_extra / 2, sp = g_src_pitch;
+    for (int y = H * part / parts; y < H * (part + 1) / parts; y++) {
+        WORD *d = g_ui[y];
+        const WORD *s = g_src + y * sp;
+        if (g_full) {
+            g_covered[y] = 0;
+            for (int x = 0; x < UI_W; x++) {
+                g_mask[y][x] = s[x] != KEY && SHOWN(x, y) && !(CORNER(x, y) && s[x] == g_under[y - CY][x - CX]);
+                if (g_mask[y][x]) d[x + (CORNER(x, y) ? g_extra : half)] = s[x], g_covered[y] = 1;
+            }
+        }
+        else if (y < HT) bar(d, s, CUT_TOP, 40);
+        else if (y >= HB) bottom_bar(d, s, y);
+        else {
+            memcpy(d, s, HL * 2);
+            g_covered[y] = 0;
+            memcpy(d + HR + g_extra, s + HR, (UI_W - HR) * 2);
+            for (int x = HL; x < HR; x++) {
+                g_mask[y][x] = s[x] != KEY;
+                if (s[x] != KEY) d[x + half] = s[x], g_covered[y] = 1;
+            }
+        }
+    }
+}
+
+static void compose(WORD *d, int dp, const WORD *s, int sp)
+{
+    int half = g_extra / 2;
+    if (!g_city) {
+        side_fill(d, dp, s, sp, 0);
+        side_fill(d, dp, s, sp, 1);
+        for (int y = 0; y < H; y++, d += dp, s += sp) memcpy(d + half, s, UI_W * 2);
+        return;
+    }
+    if (!g_full) find_lit(s, sp);
+    g_src = s;
+    g_src_pitch = sp;
+    run_parallel(compose_city);
+}
+
+/* Average of two pixels. */
+static inline DWORD avg(DWORD a, DWORD b)
+{
+    return (a & b) + (((a ^ b) & 0xfefefe) >> 1);
+}
+
+static layer_t g_lui, g_lcity, g_ltip;
+
+/* One row of the city, scaled horizontally to n output pixels; zs / 2 is the
+ * scale. */
+static void city_row(DWORD *d, const DWORD *s, int n, int zs)
+{
+    if (zs == 2) memcpy(d, s, n * 4);
+    else if (zs == 3)
+        for (int i = 0, x = 0; x < n; i += 2, x += 3) {
+            d[x] = s[i];
+            d[x + 1] = avg(s[i], s[i + 1]);
+            d[x + 2] = s[i + 1];
+        }
+    else
+        for (int i = 0, x = 0; x < n; i++, x += 2) d[x] = d[x + 1] = s[i];
+}
+
+static DWORD *g_dst;
+static int g_dst_pitch;
+
+/* Put the interface and the city together, for a part of the rows. */
+static void assemble(int part, int parts)
+{
+    DWORD a[MAXW * OS + 8], b[MAXW * OS + 8];
+    int w = VIEW_W * OS, half = g_extra / 2, have = -1;
+    /* the city was doubled already, except when zoomed out */
+    int big = ZS >= 4, zs = big ? ZS / 2 : ZS;
+    int rows = big ? g_lcity.h * 2 : g_lcity.h;
+#define CITY(y) (big ? layer_out(&g_lcity, min(y, rows - 1)) : layer_row(&g_lcity, min(y, rows - 1)))
+    for (int y = H * OS * part / parts; y < H * OS * (part + 1) / parts; y++) {
+        DWORD *d = g_dst + y * g_dst_pitch;
+        const DWORD *u = layer_out(&g_lui, y);
+        if (!g_city || y < Y0 * OS || y >= (Y0 + VIEW_H) * OS) { memcpy(d, u, g_out * OS * 4); continue; }
+        memcpy(d, u, X0 * OS * 4);
+        memcpy(d + X0 * OS + w, u + X0 * OS + w, (g_out * OS - X0 * OS - w) * 4);
+        int j = y - Y0 * OS;
+        if (zs == 2) memcpy(d + X0 * OS, CITY(j), w * 4);
+        else {
+            /* rows that show the same city line are only scaled once */
+            int id = zs == 3 ? j : j / 2;
+            if (id != have) {
+                have = id;
+                if (zs == 4) city_row(a, CITY(id), w, zs);
+                else {
+                    int c = j / 3 * 2 + (j % 3 == 2);
+                    city_row(a, CITY(c), w, zs);
+                    if (j % 3 == 1) {
+                        city_row(b, CITY(c + 1), w, zs);
+                        for (int x = 0; x < w; x++) a[x] = avg(a[x], b[x]);
+                    }
+                }
+            }
+            memcpy(d + X0 * OS, a, w * 4);
+        }
+        if (g_covered[y / OS])
+            for (int x = U0; x < U1; x++)
+                if (g_mask[y / OS][x]) {
+                    int to = (x + (CORNER(x, y / OS) ? g_extra : half)) * 2;
+                    d[to] = u[to]; d[to + 1] = u[to + 1];
+                }
+    }
+#undef CITY
+}
+
+/* With log=1: average time of each stage in microseconds, once a second. */
+#define STAGES 9
+static LONGLONG g_time[STAGES], g_mark;
+static void stage(int i)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    if (g_mark) g_time[i] += t.QuadPart - g_mark;
+    g_mark = t.QuadPart;
+}
+
+static void stage_log(void)
+{
+    static int n;
+    static DWORD last;
+    LARGE_INTEGER f;
+    char s[200];
+    int k = 0;
+    n++;
+    if (GetTickCount() - last < 1000) return;
+    QueryPerformanceFrequency(&f);
+    for (int i = 0; i < STAGES; i++) {
+        k += snprintf(s + k, sizeof s - k, " %d", (int)(g_time[i] * 1000000 / f.QuadPart / n));
+        g_time[i] = 0;
+    }
+    mod_log("%d frames; us game lock swap compose ui city assemble sprites flip:%s", n, s);
+    n = 0;
+    last = GetTickCount();
+}
+
+/* The interface, enlarged, with the city in the hole. */
+static void enlarge(DWORD *d, int dp, const WORD *s, int sp)
+{
+    int half = g_extra / 2;
+    if (g_city) /* leave only popups in the hole, the rest is old */
+        for (int y = Y0; y < Y0 + VIEW_H; y++) {
+            static WORD row[MAXW];
+            WORD *u = g_ui[y];
+            if (g_covered[y]) {
+                memset(row, 0, sizeof row);
+                for (int x = U0; x < U1; x++)
+                    if (g_mask[y][x]) {
+                        int to = x + (CORNER(x, y) ? g_extra : half);
+                        row[to] = u[to];
+                    }
+                memcpy(u + X0, row + X0, VIEW_W * 2);
+            } else memset(u + X0, 0, VIEW_W * 2);
+        }
+    layer_update(&g_lui, g_ui[0], MAXW, g_out, H, FALSE, TRUE);
+    stage(4);
+    if (g_city) {
+        int w = VIEW_W * OS * 2, h = VIEW_H * OS * 2;
+        layer_update(&g_lcity, s + HT * sp + VX, sp, (w + ZS - 1) / ZS, (h + ZS - 1) / ZS, TRUE, ZS >= 4);
+    }
+    stage(5);
+    g_dst = d;
+    g_dst_pitch = dp;
+    run_parallel(assemble);
+}
+
+/* Tooltips are placed relative to the cursor, so they can cross panel borders.
+ * The game draws them into the scratch strip; paste them in one piece. */
+static void compose_tip(DWORD *d, int dp, const WORD *s, int sp)
+{
+    int w = 0, h = 0, x, y;
+    s += g_gw;
+    for (int j = 0; j < H; j++)
+        for (int i = TIP - 1; i >= 0; i--)
+            if (s[j * sp + i] != KEY) { w = max(w, i + 1); h = j + 1; break; }
+    if (!w) return;
+    layer_update(&g_ltip, s, sp, w, h, FALSE, TRUE);
+    x = max(0, min((g_out - w) * OS, g_out_x + g_tip_dx * OS));
+    y = g_out_y + g_tip_dy * OS;
+    if (y + h * OS > H * OS) y = g_out_y - (h + 4) * OS;
+    y = max(0, y);
+    for (int j = 0; j < h * OS && y + j < H * OS; j++) {
+        const DWORD *c = layer_out(&g_ltip, j);
+        for (int i = 0; i < w * OS; i++)
+            if (s[j / OS * sp + i / OS] != KEY) d[(y + j) * dp + x + i] = c[i];
+    }
+}
+
+/* Paste the cursor or the dragged item, scaled by pct / 100 output pixels.
+ * It was drawn on black and on white, which tells both its colour and how much
+ * of the background shows through. */
+static void compose_sprite(DWORD *d, int dp, const WORD *b, int bp, int pct)
+{
+    int l = CUR, t = CUR, r = 0, e = 0, c = CUR / 2;
+    for (int y = 0; y < CUR; y++) {
+        const DWORD *p = (const DWORD *)(b + y * bp);
+        DWORD any = 0;
+        for (int x = 0; x < CUR / 2; x++) any |= p[x] | ~p[CUR / 2 + x];
+        if (!any) continue; /* most rows are empty */
+        for (int x = 0; x < CUR; x++)
+            if (b[y * bp + x] || b[y * bp + CUR + x] != 0xffff) {
+                l = min(l, x); r = max(r, x);
+                t = min(t, y); e = max(e, y);
+            }
+    }
+    if (l > r) return;
+    int x0 = g_out_x + (l - 1 - c) * pct / 100, x1 = g_out_x + (r + 2 - c) * pct / 100;
+    int y0 = g_out_y + (t - 1 - c) * pct / 100, y1 = g_out_y + (e + 2 - c) * pct / 100;
+    x0 = max(0, x0); x1 = min(g_out * OS - 1, x1);
+    y0 = max(0, y0); y1 = min(H * OS - 1, y1);
+    for (int y = y0; y <= y1; y++) {
+        /* source position of the pixel centre in 1/256, relative to pixel centres;
+         * blend only where an output pixel straddles two source pixels */
+        int v = ((y - g_out_y) * 2 + 1) * 12800 / pct + c * 256 - 128, sy = v >> 8;
+        int fy = max(0, min(256, ((v & 255) - 128) * max(100, pct) / 100 + 128));
+        if (sy < 0 || sy >= CUR - 1) continue;
+        for (int x = x0; x <= x1; x++) {
+            int u = ((x - g_out_x) * 2 + 1) * 12800 / pct + c * 256 - 128, sx = u >> 8;
+            int fx = max(0, min(256, ((u & 255) - 128) * max(100, pct) / 100 + 128));
+            if (sx < 0 || sx >= CUR - 1) continue;
+            const WORD *p = b + sy * bp + sx;
+            int f[4] = { (256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy };
+            const WORD *q[4] = { p, p + 1, p + bp, p + bp + 1 };
+            int k[3] = { 0 }, w[3] = { 0 };
+            for (int i = 0; i < 4; i++) {
+                if (!f[i]) continue;
+                DWORD m = RGB32(q[i][0]), n = RGB32(q[i][CUR]);
+                k[0] += (m >> 16) * f[i]; k[1] += (m >> 8 & 255) * f[i]; k[2] += (m & 255) * f[i];
+                w[0] += (n >> 16) * f[i]; w[1] += (n >> 8 & 255) * f[i]; w[2] += (n & 255) * f[i];
+            }
+            DWORD *o = d + y * dp + x;
+            int bg[3] = { *o >> 16 & 255, *o >> 8 & 255, *o & 255 };
+            for (int i = 0; i < 3; i++) {
+                k[i] = (k[i] + bg[i] * (max(0, w[i] - k[i]) / 255) + 32768) >> 16;
+                k[i] = min(k[i], 255);
+            }
+            *o = k[0] << 16 | k[1] << 8 | k[2];
+        }
+    }
+}
+
+static void dump(const void *s, int pitch, int w, int h, int bytes, const char *name)
+{
+    char p[MAX_PATH + 32];
+    BITMAPFILEHEADER f = { 0x4d42, 0, 0, 0, 14 + 40 + 12 };
+    BITMAPINFOHEADER b = { 40, w, -h, 1, bytes * 8, BI_BITFIELDS, 0, 0, 0, 0, 0 };
+    DWORD masks[2][3] = { { 0xf800, 0x7e0, 0x1f }, { 0xff0000, 0xff00, 0xff } };
+    snprintf(p, sizeof p, "%s\\%s", g_dir, name);
+    FILE *o = fopen(p, "wb");
+    if (!o) return;
+    fwrite(&f, 14, 1, o); fwrite(&b, 40, 1, o); fwrite(masks[bytes == 4], 12, 1, o);
+    for (int y = 0; y < h; y++)
+        fwrite((const BYTE *)s + y * pitch * bytes, (w * bytes + 3) & ~3, 1, o);
+    fclose(o);
+}
+
+static WORD *g_sb, *g_sf;
+static int g_sbp, g_sfp;
+static void swap_rows(int part, int parts)
+{
+    WORD row[MAXW * OS + PAD];
+    int vw = (VIEW_W * OS * 2 / ZS + 2) * 2, vh = HT + VIEW_H * OS * 2 / ZS + 2;
+    for (int y = g_gh * part / parts; y < g_gh * (part + 1) / parts; y++) {
+        WORD *p = g_sb + y * g_sbp, *q = g_sf + y * g_sfp;
+        if (y < H) {
+            memcpy(row, p, UI_W * 2); memcpy(p, q, UI_W * 2); memcpy(q, row, UI_W * 2);
+        }
+        if (g_city && y >= HT && y < vh) {
+            p += VX; q += VX;
+            memcpy(row, p, vw); memcpy(p, q, vw); memcpy(q, row, vw);
+        }
+    }
+}
+
+static void present(BOOL swap)
+{
+    stage(0);
+    int bp, fp, rp;
+    WORD *b, *f;
+    DWORD *r;
+    EnterCriticalSection(&g_cs);
+    g_city = city_active();
+    b = lock(g_back, &bp);
+    f = lock(g_front, &fp);
+    r = lock32(g_rback, &rp);
+    stage(1);
+    if (b && f && r) {
+        if (swap) {
+            /* the interface and the part of the view in use */
+            g_sb = b; g_sf = f; g_sbp = bp; g_sfp = fp;
+            run_parallel(swap_rows);
+        }
+        stage(2);
+        compose(g_ui[0], MAXW, f, fp);
+        stage(3);
+        enlarge(r, rp, f, fp);
+        stage(6);
+        panel_draw(r, rp, g_out * OS, H * OS);
+        /* The strips keep their content until the game draws them again. */
+        static BOOL on_front, tip, cur, item;
+        BYTE *menu = *(BYTE **)g_a->menu;
+        if (g_pass || swap) {
+            tip = g_pass && g_tip;
+            cur = g_pass && g_cur_on;
+            item = g_pass && g_item_on;
+            on_front = !swap;
+            g_pass = FALSE;
+        }
+        const WORD *strips = on_front ? f : b;
+        int pitch = on_front ? fp : bp;
+        if (menu && *(int *)(menu + 0x18a74)) {
+            const WORD *c = strips + g_gw + TIP;
+            BOOL over = g_city && g_cur_x >= UI_W; /* items fit the city's scale */
+            if (item) compose_sprite(r, rp, c + 2 * CUR, pitch, over ? ZS * 50 : OS * 100);
+            if (cur) compose_sprite(r, rp, c, pitch, OS * g_cursor_pct);
+        }
+        if (menu && tip && !panel_is_open() && *(int *)(menu + 0x18a68)) compose_tip(r, rp, strips, pitch);
+        if (cfg_int("dump", 0)) {
+            static DWORD last;
+            if (GetTickCount() - last > 1500) {
+                last = GetTickCount();
+                dump(f, fp, g_sw, g_gh, 2, "dump-game.bmp");
+                dump(r, rp, g_out * OS, H * OS, 4, "dump-out.bmp");
+            }
+        }
+    }
+    stage(7);
+    if (r) o_unlock(g_rback, NULL);
+    if (f) o_unlock(g_front, NULL);
+    if (b) o_unlock(g_back, NULL);
+    LeaveCriticalSection(&g_cs);
+    o_flip(g_rfront, NULL, DDFLIP_WAIT);
+    intro_done();
+    stage(8);
+    stage_log();
+}
+
+/* --- DirectDraw hooks ---------------------------------------------------- */
+static HRESULT WINAPI h_flip(S *s, S *t, DWORD f)
+{
+    if (s != g_front) return o_flip(s, t, f);
+    present(TRUE);
+    return DD_OK;
+}
+
+static HRESULT WINAPI h_attached(S *s, DDSCAPS *c, S **out)
+{
+    if (s != g_front) return o_attached(s, c, out);
+    *out = g_back;
+    IDirectDrawSurface_AddRef(g_back);
+    return DD_OK;
+}
+
+static HRESULT WINAPI h_blt(S *s, RECT *dr, S *src, RECT *sr, DWORD f, DDBLTFX *fx)
+{
+    HRESULT r = o_blt(s, dr, src, sr, f, fx);
+    if (s == g_front && g_front) present(FALSE);
+    return r;
+}
+
+static HRESULT WINAPI h_bltfast(S *s, DWORD x, DWORD y, S *src, RECT *sr, DWORD f)
+{
+    HRESULT r = o_bltfast(s, x, y, src, sr, f);
+    if (s == g_front && g_front) present(FALSE);
+    return r;
+}
+
+static HRESULT WINAPI h_unlock(S *s, void *p)
+{
+    HRESULT r = o_unlock(s, p);
+    if (s == g_front && g_front) present(FALSE);
+    return r;
+}
+
+static void *swap_slot(void *obj, int slot, void *repl)
+{
+    void **v = *(void ***)obj + slot, *old = *v;
+    if (old != repl) patch_mem((DWORD)v, &repl, 4);
+    return old;
+}
+
+static HRESULT WINAPI h_create(IDirectDraw *dd, DDSURFACEDESC *d, S **out, IUnknown *u)
+{
+    DDSURFACEDESC o;
+    DDSCAPS back = { DDSCAPS_BACKBUFFER };
+    static const DDPIXELFORMAT rgb565 = { sizeof(DDPIXELFORMAT), DDPF_RGB, 0, { 16 }, { 0xf800 }, { 0x7e0 }, { 0x1f }, { 0 } };
+    HRESULT r;
+    if (!(d->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_ZBUFFER)) && !(d->dwFlags & DDSD_PIXELFORMAT)
+        && d->dwSize == sizeof o) {
+        /* the game expects surfaces in the format of a 16-bit screen */
+        o = *d;
+        o.dwFlags |= DDSD_PIXELFORMAT;
+        o.ddpfPixelFormat = rgb565;
+        r = o_create(dd, &o, out, u);
+    } else r = o_create(dd, d, out, u);
+    int p;
+    WORD *px;
+    if (FAILED(r) || !(d->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE) || g_front) return r;
+
+    g_rfront = *out;
+    if (FAILED(IDirectDrawSurface_GetAttachedSurface(g_rfront, &back, &g_rback))) return r;
+    memset(&o, 0, sizeof o);
+    o.dwSize = sizeof o;
+    o.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    o.ddpfPixelFormat = rgb565;
+    o.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    o.dwWidth = g_sw;
+    o.dwHeight = g_gh;
+    S *f = NULL, *b = NULL;
+    if (FAILED(o_create(dd, &o, &f, NULL)) || FAILED(o_create(dd, &o, &b, NULL))) {
+        mod_log("cannot create the wide surfaces");
+        return r;
+    }
+    o_flip = swap_slot(f, 11, h_flip);
+    o_attached = swap_slot(f, 12, h_attached);
+    o_blt = swap_slot(f, 5, h_blt);
+    o_bltfast = swap_slot(f, 7, h_bltfast);
+    o_lock = (*(void ***)f)[25];
+    o_unlock = swap_slot(f, 32, h_unlock);
+    if ((px = lock(f, &p))) { fill(px, p, UI_W, 0, g_sw, g_gh); o_unlock(f, NULL); }
+    if ((px = lock(b, &p))) { fill(px, p, UI_W, 0, g_sw, g_gh); o_unlock(b, NULL); }
+    g_back = b;
+    g_front = f;
+    *out = f;
+    mod_log("output %dx%d, game surface %dx%d", g_out * OS, H * OS, g_sw, g_gh);
+    return r;
+}
+
+static HRESULT WINAPI h_setmode(IDirectDraw *dd, DWORD w, DWORD h, DWORD bpp)
+{
+    mod_log("SetDisplayMode %lux%lux%lu", w, h, bpp);
+    return o_setmode(dd, g_out * OS, H * OS, 32);
+}
+
+static HRESULT WINAPI h_ddcreate(GUID *g, IDirectDraw **out, IUnknown *u)
+{
+    HRESULT r = o_ddcreate(g, out, u);
+    game_free_cores();
+    if (SUCCEEDED(r)) {
+        o_setmode = swap_slot(*out, 21, h_setmode);
+        o_create = swap_slot(*out, 6, h_create);
+    }
+    return r;
+}
+
+/* --- mouse --------------------------------------------------------------- */
+static void ui_to_game(int *px, int y)
+{
+    int x = *px, half = g_extra / 2;
+    if (g_city && g_full) x = CORNER(x - g_extra, y) ? x - g_extra : x - half;
+    if (!g_city || g_full) x = max(0, min(UI_W - 1, g_city ? x : x - half));
+    else if (y < HT || (y >= HB && y < HP)) {
+        int cut = y < HT ? CUT_TOP : CUT_RIM;
+        x = x < cut ? x : x < cut + g_extra ? cut : x - g_extra;
+    } else if (y >= HP) {
+        int from = 0, to = 0, i;
+        for (i = 0; i < GAPS && x >= to + k_gap[i] - from; i++) {
+            from = k_gap[i];
+            to = gap_end(i);
+            if (x < to) { *px = from; return; }
+        }
+        x = x - to + from;
+    } else if (x >= HR + g_extra) x -= g_extra;
+    else if (x >= HL) x -= half;
+    *px = x;
+}
+
+/* Is this interface position a spot where the city shows? */
+static BOOL on_city(int x, int y)
+{
+    int u = x - g_extra / 2;
+    if (g_city && g_full) {
+        if (CORNER(x - g_extra, y)) return !g_mask[y][x - g_extra];
+        return !(u >= 0 && u < UI_W && !CORNER(u, y) && g_mask[y][u]);
+    }
+    if (!g_city || y < HT || y >= HB || x < HL || x >= HR + g_extra) return FALSE;
+    return !(u >= HL && u < HR && g_mask[y][u]);
+}
+
+static void to_game(int *px, int *py)
+{
+    int x = *px / OS, y = *py / OS;
+    if (on_city(x, y)) {
+        *px = VX + (*px - X0 * OS) * 2 / ZS;
+        *py = HT + (*py - Y0 * OS) * 2 / ZS;
+        return;
+    }
+    ui_to_game(&x, y);
+    *px = x;
+    *py = y;
+}
+
+static void ui_to_screen(int *px, int y)
+{
+    int x = *px;
+    if (g_city && g_full) x += CORNER(x, y) ? g_extra : g_extra / 2;
+    else if (!g_city) x += g_extra / 2;
+    else if (y < HT) x = x < CUT_TOP ? x : x + g_extra;
+    else if (y >= HP) {
+        int i = 0;
+        while (i < GAPS && x >= k_gap[i]) i++;
+        x += shift_after(i - 1);
+    } else if (y >= HB) x = x < CUT_RIM ? x : x + g_extra;
+    else if (x >= HR) x += g_extra;
+    else if (x >= HL) x += g_extra / 2;
+    *px = x;
+}
+
+static void to_screen(int *px, int *py)
+{
+    int x = *px, y = *py;
+    if (g_city && x >= UI_W) {
+        *px = X0 * OS + (x - VX) * ZS / 2;
+        *py = Y0 * OS + (y - HT) * ZS / 2;
+        return;
+    }
+    ui_to_screen(&x, y);
+    *px = x * OS;
+    *py = y * OS;
+}
+
+/* cnc-ddraw confines the pointer only after a first click, which it swallows.
+ * With several monitors the pointer wanders off, so send that click ourselves
+ * each time the borderless window comes to the front. It is marked, so that we
+ * can drop it if the pointer was confined already and it gets through. */
+#define FAKE_CLICK 0x5a00
+static DWORD WINAPI confine_pointer(void *p)
+{
+    int ticks = 0;
+    char ini[MAX_PATH + 16], v[8];
+    (void)p;
+    snprintf(ini, sizeof ini, "%s\\ddraw.ini", g_dir);
+    GetPrivateProfileStringA("ddraw", "fullscreen", "false", v, sizeof v, ini);
+    if (lstrcmpiA(v, "true")) return 0;
+    for (;; Sleep(100)) {
+        HWND h = g_wnd;
+        if (!h || !g_front || GetForegroundWindow() != h) { ticks = 0; continue; }
+        if (ticks < 4 && ++ticks == 4)
+            PostMessageA(h, WM_LBUTTONUP, FAKE_CLICK, MAKELPARAM(g_out * OS / 2, H * OS / 2));
+    }
+    return 0;
+}
+
+void video_set_cursor(int pct) { g_cursor_pct = max(30, min(300, pct)); }
+void video_set_scroll(int speed) { g_scroll_speed = max(0, speed); }
+
+void video_set_zoom(int pct)
+{
+    g_zoom_want = 0;
+    for (int i = 0; i < ZOOMS; i++) if (k_zoom[i] * 25 <= pct) g_zoom_want = i;
+}
+
+/* Show a change of the settings panel or the pointer; the game itself only
+ * draws a new picture when something of its own changes. */
+static void refresh(void)
+{
+    if (g_front) present(FALSE);
+}
+
+static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    g_wnd = w;
+    if (m == WM_LBUTTONUP && wp == FAKE_CLICK) return 0;
+    /* automated tests: synthetic input that bypasses cnc-ddraw */
+    if (g_test && m >= WM_APP && m < WM_APP + 0x400) m -= WM_APP;
+    BOOL was_open = panel_is_open(), mouse = m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK;
+    int ox = (short)LOWORD(lp), oy = (short)HIWORD(lp);
+    if (panel_message(m, wp, ox, oy)) {
+        if (mouse) {
+            g_out_x = max(0, min(g_out * OS - 1, ox));
+            g_out_y = max(0, min(H * OS - 1, oy));
+        }
+        refresh();
+        return 0;
+    }
+    if (was_open && mouse) lp = MAKELPARAM(0, 0); /* a release; click nothing */
+    else if (mouse) {
+        int x = max(0, min(g_out * OS - 1, (short)LOWORD(lp)));
+        int y = max(0, min(H * OS - 1, (short)HIWORD(lp)));
+        g_out_x = x;
+        g_out_y = y;
+        to_game(&x, &y);
+        g_cur_x = x;
+        g_cur_y = y;
+        lp = MAKELPARAM(x, y);
+    }
+    if (m == WM_MOUSEWHEEL) {
+        int n = (short)HIWORD(wp) > 0 ? 1 : -1;
+        if (wp & MK_CONTROL) {
+            video_set_cursor(g_cursor_pct + n * 10);
+            cfg_save("cursor_size", g_cursor_pct);
+            refresh();
+        }
+        else InterlockedExchangeAdd(&g_wheel, n);
+        return 0;
+    }
+    if (m == WM_KEYDOWN && (wp == VK_ADD || wp == VK_SUBTRACT))
+        InterlockedExchangeAdd(&g_wheel, wp == VK_ADD ? 1 : -1);
+    /* the game goes to sleep if the mode is not the one it asked for */
+    if (m == WM_DISPLAYCHANGE) wp = 16, lp = MAKELPARAM(g_gw, g_gh);
+    return o_wndproc(w, m, wp, lp);
+}
+
+static ATOM WINAPI h_register(const WNDCLASSA *c)
+{
+    WNDCLASSA n = *c;
+    o_wndproc = c->lpfnWndProc;
+    n.lpfnWndProc = h_wndproc;
+    CreateThread(NULL, 0, confine_pointer, NULL, 0, NULL);
+    return o_register(&n);
+}
+
+static BOOL WINAPI h_setcursor(int x, int y)
+{
+    /* keep the fraction of a city pixel, or slow drags would get lost */
+    int fx = 0, fy = 0;
+    if (g_city && x >= UI_W && g_cur_x >= UI_W) {
+        int u = g_cur_x, v = g_cur_y;
+        to_screen(&u, &v);
+        fx = max(0, min(ZS / 2, g_out_x - u));
+        fy = max(0, min(ZS / 2, g_out_y - v));
+    }
+    g_cur_x = x;
+    g_cur_y = y;
+    to_screen(&x, &y);
+    x += fx;
+    y += fy;
+    g_out_x = x;
+    g_out_y = y;
+    return o_setcursor(x, y);
+}
+
+/* --- city view relocation ------------------------------------------------ */
+typedef void (THISCALL *view_t)(void *w, int l, int t, int r, int b);
+static view_t o_view1, o_view2;
+
+static void clear_hole(S *t, BOOL corner)
+{
+    int p;
+    WORD *px = lock(t, &p);
+    if (!px) return;
+    if (!g_full) fill(px, p, HL, HT, HR, g_hole);
+    else {
+        fill(px, p, 0, 0, UI_W, CY);
+        fill(px, p, 0, CY, corner ? UI_W : CX, H);
+    }
+    o_unlock(t, NULL);
+}
+
+/* The button in the corner is only drawn once, so keep it unless told not to. */
+static void key_hole(BOOL corner)
+{
+    if (!g_front) return;
+    EnterCriticalSection(&g_cs);
+    clear_hole(g_front, corner);
+    clear_hole(g_back, corner);
+    LeaveCriticalSection(&g_cs);
+}
+
+static int view_w(int zoom) { return (VIEW_W * OS * 2 + k_zoom[zoom] - 1) / k_zoom[zoom]; }
+static int view_h(int zoom) { return (VIEW_H * OS * 2 + k_zoom[zoom] - 1) / k_zoom[zoom]; }
+
+static void *g_world;       /* owner of the relocated view */
+
+/* The hidden view always has its full height; popups that make the game shrink
+ * it are drawn on the interface and simply cover it. */
+static void relocate(const char *who, void *w, int *l, int *t, int *r, int *b)
+{
+    mod_log("%s %d,%d,%d,%d", who, *l, *t, *r, *b);
+    BOOL full = !*l && !*t && *r == UI_W && *b == H;
+    if (full || (*l >= HL - 1 && *l <= HL + 1 && *r >= HR - 1 && *r <= HR + 1)) {
+        g_world = w;
+        g_full = full;
+        /* the game now repaints its background panel over the hole */
+        g_hole = full ? H : max(HT, min(HB, *b));
+        g_rekey = 4;
+        if (full) {
+            int p;
+            WORD *px = g_front ? lock(g_front, &p) : NULL;
+            if (px) {
+                for (int y = CY; y < H; y++) memcpy(g_under[y - CY], px + y * p + CX, (UI_W - CX) * 2);
+                o_unlock(g_front, NULL);
+            }
+            key_hole(TRUE);
+        }
+        *l = VX;
+        *t = HT;
+        *r = VX + view_w(g_zoom);
+        *b = HT + view_h(g_zoom);
+    }
+}
+
+static void THISCALL h_view1(void *w, int l, int t, int r, int b)
+{
+    relocate("SetView1", w, &l, &t, &r, &b);
+    o_view1(w, l, t, r, b);
+}
+
+static void THISCALL h_view2(void *w, int l, int t, int r, int b)
+{
+    relocate("SetView2", w, &l, &t, &r, &b);
+    o_view2(w, l, t, r, b);
+}
+
+/* --- zoom and keyboard scrolling ----------------------------------------- */
+static BYTE *(THISCALL *g_get_map)(void *world, int which);
+static void (THISCALL *g_set_scroll)(void *map, int x, int y);
+static int *g_scrolled;
+static int g_world_view;    /* offset of the view rect in the world object */
+#define MAP(o) (*(int *)(map + (o)))
+
+/* Does the map fill the view at this zoom? */
+static BOOL map_fits(BYTE *map, int zoom)
+{
+    return MAP(0x84) * MAP(0xcfa0) >= view_w(zoom) && MAP(0x88) / 2 * MAP(0xcfa4) >= view_h(zoom);
+}
+
+static void scroll_to(BYTE *map, int x, int y)
+{
+    g_set_scroll(map, max(0, x), max(0, y));
+    *g_scrolled = 1; /* updates the frame on the small map */
+}
+
+static void show_zoom(BYTE *map, int zoom)
+{
+    int px = VIEW_W * OS / 2, py = VIEW_H * OS / 2, x, y, old = ZS;
+    int *rect = (int *)(*(BYTE **)g_a->menu + g_a->m_view);
+    /* keep the spot under the pointer in place */
+    if (g_cur_x >= UI_W) px = g_out_x - X0 * OS, py = g_out_y - Y0 * OS;
+    x = MAP(0x6c) + px * 2 / old;
+    y = MAP(0x70) + py * 2 / old;
+    g_zoom = zoom;
+    x -= px * 2 / ZS;
+    y -= py * 2 / ZS;
+    /* like the game's own function, but that one repaints the whole screen */
+    rect[0] = VX;
+    rect[1] = HT;
+    rect[2] = VX + view_w(zoom);
+    rect[3] = HT + view_h(zoom);
+    memcpy((BYTE *)g_world + g_world_view, rect, 16);
+    memcpy(map + 0xcf7c, rect, 16);
+    scroll_to(map, x, y);
+    (*(BYTE **)(map + 0xcf78))[0x5b96] = 0; /* redraw everything, not just what moved */
+    if (g_cur_x >= UI_W) {
+        g_cur_x = g_out_x;
+        g_cur_y = g_out_y;
+        to_game(&g_cur_x, &g_cur_y);
+    }
+    mod_log("zoom %d%%, map %dx%d, scroll %d,%d", ZS * 25, MAP(0x84) * MAP(0xcfa0),
+            MAP(0x88) / 2 * MAP(0xcfa4), MAP(0x6c), MAP(0x70));
+}
+
+static void zoom_and_scroll(void)
+{
+    static DWORD last;
+    static double rx, ry;
+    int n = InterlockedExchange(&g_wheel, 0), z, dx = 0, dy = 0;
+    DWORD now = timeGetTime(), dt = min(50, now - last);
+    BYTE *map = g_world ? g_get_map(g_world, 0) : NULL;
+    last = now;
+    if (!map) return;
+    if (n) {
+        g_zoom_want = max(0, min(ZOOMS - 1, g_zoom + n));
+        while (g_zoom_want < ZOOMS - 1 && !map_fits(map, g_zoom_want)) g_zoom_want++;
+        cfg_save("zoom", k_zoom[g_zoom_want] * 25);
+    }
+    for (z = g_zoom_want; z < ZOOMS - 1 && !map_fits(map, z); z++) ;
+    if (z != g_zoom) show_zoom(map, z);
+
+    if (g_scroll_speed && !panel_is_open() && GetForegroundWindow() == g_wnd) {
+        dx = (GetAsyncKeyState(VK_RIGHT) < 0) - (GetAsyncKeyState(VK_LEFT) < 0);
+        dy = (GetAsyncKeyState(VK_DOWN) < 0) - (GetAsyncKeyState(VK_UP) < 0);
+    }
+    if (!dx && !dy) { rx = ry = 0; return; }
+    /* the speed is per interface pixel, so it looks the same at any zoom */
+    rx += dx * (double)g_scroll_speed * dt / 1000 * 4 / ZS;
+    ry += dy * (double)g_scroll_speed * dt / 1000 * 4 / ZS;
+    if ((int)rx || (int)ry) {
+        scroll_to(map, MAP(0x6c) + (int)rx, MAP(0x70) + (int)ry);
+        rx -= (int)rx;
+        ry -= (int)ry;
+    }
+}
+
+typedef void (THISCALL *sprite_t)(void *s, void *surface, int x, int y);
+static sprite_t o_sprite;
+
+/* First cursor or tooltip of a frame: wipe the strips of the surface in use. */
+static void begin_pass(void *surface)
+{
+    int p;
+    WORD *px;
+    S *t = *(int *)((BYTE *)surface + 0x48) ? g_back : g_front;
+    if (g_pass || !t) return;
+    g_pass = TRUE;
+    g_tip = g_cur_on = g_item_on = FALSE;
+    if (!(px = lock(t, &p))) return;
+    fill(px, p, g_gw, 0, g_gw + TIP, H);
+    px += g_gw + TIP;
+    for (int i = 0; i < CUR; i++, px += p)
+        for (int k = 0; k < 4; k++) memset(px + k * CUR, k & 1 ? 0xff : 0, CUR * 2);
+    o_unlock(t, NULL);
+}
+
+static void THISCALL h_tip(void *s, void *surface, int x, int y)
+{
+    begin_pass(surface);
+    g_tip_dx = x - g_cur_x;
+    g_tip_dy = y - g_cur_y;
+    g_tip = TRUE;
+    o_sprite(s, surface, g_gw, 0);
+}
+
+/* Draw into a pair of scratch squares, relative to the pointer. */
+static void draw_pair(sprite_t fn, void *s, void *surface, int at, int dx, int dy)
+{
+    fn(s, surface, at + dx, dy);
+    fn(s, surface, at + dx + CUR, dy);
+}
+
+/* The pointer may have jumped between screen areas since x, y were computed. */
+static void offset(int *d, int x, int y)
+{
+    if (abs(x - g_cur_x) < CUR / 2 && abs(y - g_cur_y) < CUR / 2)
+        d[0] = x - g_cur_x, d[1] = y - g_cur_y;
+}
+
+static void THISCALL h_item(void *s, void *surface, int x, int y)
+{
+    static int d[2];
+    begin_pass(surface);
+    g_item_on = TRUE;
+    offset(d, x, y);
+    draw_pair(o_sprite, s, surface, g_gw + TIP + 2 * CUR + CUR / 2, d[0], CUR / 2 + d[1]);
+}
+
+static sprite_t o_cursor;
+static void THISCALL h_cursor(void *s, void *surface, int x, int y)
+{
+    static int d[2];
+    int at = g_gw + TIP + CUR / 2;
+    begin_pass(surface);
+    g_cur_on = TRUE;
+    offset(d, x, y);
+    draw_pair(o_cursor, s, surface, at, d[0], CUR / 2 + d[1]);
+    /* the position it remembers */
+    *(int *)((BYTE *)s + 0x98) += x - (at + d[0] + CUR);
+    *(int *)((BYTE *)s + 0x9c) += y - (CUR / 2 + d[1]);
+}
+
+/* Hook a function entry whose first n bytes are position independent. */
+static void *detour(DWORD at, int n, void *repl)
+{
+    BYTE *t = VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    BYTE j[5] = { 0xe9 };
+    memcpy(t, (void *)at, n);
+    t[n] = 0xe9;
+    *(DWORD *)(t + n + 1) = at + n - (DWORD)(t + n) - 5;
+    *(DWORD *)(j + 1) = (DWORD)repl - at - 5;
+    patch_mem(at, j, 5);
+    return t;
+}
+
+void video_frame(void)
+{
+    static int last_menu;
+    BOOL c = city_active();
+    int menu = c ? *(int *)(*(BYTE **)g_a->menu + g_a->m_id) : 0;
+    /* a newly opened screen has just painted its background over the hole */
+    if (c && (!g_was_city || g_rekey || menu != last_menu)) {
+        key_hole(FALSE);
+        if (g_rekey) g_rekey--;
+    }
+    last_menu = menu;
+    g_was_city = c;
+    if (c) zoom_and_scroll();
+    else InterlockedExchange(&g_wheel, 0);
+}
+
+void video_init(void)
+{
+    int w = cfg_int("width", 0);
+    g_test = cfg_int("test_input", 0);
+    if (!w) w = MulDiv(H, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    if (!cfg_int("widescreen", 1)) w = UI_W;
+    g_out = max(UI_W, min(MAXW, w)) & ~1;
+    g_extra = g_out - UI_W;
+    g_vw = HR - HL + g_extra;
+    g_gw = VX + g_out * OS + PAD;
+    g_gh = HT + H * OS + PAD;
+    g_sw = g_gw + TIP + 4 * CUR;
+    video_set_cursor(cfg_int("cursor_size", 100));
+    video_set_scroll(cfg_int("scroll_speed", 700));
+    video_set_smooth(cfg_int("smooth_graphics", 1));
+    video_set_zoom(cfg_int("zoom", 100));
+    /* set_view2 calls these two; the bytes are checked in game.c */
+    g_get_map = (void *)call_target(g_a->set_view2 + 0x4c);
+    g_world_view = *(int *)(g_a->set_view2 + 0x17);
+    g_scrolled = *(int **)(g_a->render_call - 0x115);
+    g_set_scroll = (void *)call_target(g_a->set_view2 + 0x78);
+    InitializeCriticalSection(&g_cs);
+    patch_mem(g_a->screen_w, &g_gw, 4);
+    patch_mem(g_a->screen_w + 4, &g_gh, 4);
+    o_view1 = detour(g_a->set_view1, 7, h_view1);
+    o_view2 = detour(g_a->set_view2, 7, h_view2);
+    o_sprite = (sprite_t)patch_call(g_a->tip_call[0], h_tip);
+    patch_call(g_a->tip_call[1], h_tip);
+    patch_call(g_a->item_call, h_item);
+    o_cursor = (sprite_t)patch_call(g_a->cursor_call, h_cursor);
+    /* never use drawing mode 4 (small moves), it bypasses these hooks */
+    patch_mem(g_a->cursor_path, "\xeb", 1);
+    patch_mem(g_a->cursor_mode, "\x33\xff", 2);
+    o_ddcreate = hook_import("DDRAW.dll", "DirectDrawCreate", h_ddcreate);
+    o_register = hook_import("USER32.dll", "RegisterClassA", h_register);
+    o_setcursor = hook_import("USER32.dll", "SetCursorPos", h_setcursor);
+}

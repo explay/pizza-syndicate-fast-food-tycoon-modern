@@ -1,0 +1,123 @@
+# Polish texts for the Pizza Syndicate Mission CD.
+# number|text   (number = position in language.ldf of the Mission CD, \n = new line)
+# name xxx|text (name of a city or country, xxx = its code in the game)
+# menu n|text   (the two new buttons in the recipe menu)
+959|Proletariusze są w Kopenhadze bardzo ważną grupą klientów. Są jednak wybredni i zadowoli ich tylko lokal idealnie dopasowany do ich potrzeb. Proletariusz zapamięta wizytę dopiero wtedy, gdy lokal naprawdę przypadnie mu do gustu (do tego czasu licznik gości wskazuje zero). Twoje zadanie: każdy proletariusz w mieście musi choć raz wyjść od ciebie zadowolony.
+960|Konkurencja w Lizbonie jest duża. Miasto wyróżnia się tym, że mieszkają tu głównie japiszony, proletariusze i emeryci. Trzeba więc zdobyć właśnie te grupy klientów. Wszyscy właściciele pizzerii w mieście stanęli do małego wyścigu: wygra ta firma, która jako pierwsza obsłuży po 20 gości z każdej z trzech głównych grup.
+961|W Oslo trwa właśnie noc świętojańska. Całe miasto jest na nogach. To oczywiście doskonały czas na dobre obroty. Twoim celem w tych gorących dniach jest sprawić, aby w twoich lokalach przebywało jednocześnie co najmniej 40 osób.
+962|W Sztokholmie rozgorzała ostra walka o klienta. Czterech konkurentów w najlepszych punktach miasta bije się o każdego gościa, a twój lokal jest przez nich dosłownie otoczony. Twoje zadanie: podebrać silnej konkurencji co najmniej 40 gości.
+963|W Atenach są cztery znakomicie położone lokale w samym centrum. To właśnie tam rozstrzygnie się walka o panowanie nad miastem. Niestety jeden z konkurentów też to zauważył i już otworzył tam swoją pizzerię. Pokaż, na co cię stać: wyrzuć go z jego lokalu i zajmij wszystkie cztery miejsca w centrum.
+964|W Bombaju utrzyma się tylko lokal ściśle podzielony według kast. VIP-y i japiszony tworzą jedną wspólnotę, a dzieci i proletariusze drugą. Jeśli do lokalu chodzi jedna kasta, każda wizyta kogoś z drugiej psuje jego reputację. Twój cel to obsłużyć 30 VIP-ów i japiszonów oraz 30 proletariuszy i dzieci. Liczy się każdy gość z obu grup. Jeśli jednak w lokalu zje ktoś z niewłaściwej kasty, stracisz za to 2 zaliczonych już gości.
+965|W Jerozolimie spotykają się najróżniejsze kultury. Każda grupa klientów ma zupełnie inny gust, a mieszkańcy są niestety bardzo drażliwi. Jeśli jakaś grupa znajdzie w menu choć jeden przepis, którego nie lubi, natychmiast opuści lokal. Twoim zadaniem jest poradzić sobie mimo tych przeciwności. Na znak swojego sukcesu musisz zbudować dwa kościoły.
+966|Hollywood to miasto pięknych i bogatych. Wizerunek jest tu wszystkim. Lokal szybko staje się kultowy, jeśli bywają w nim właściwi ludzie. Dowiadujesz się, że wkrótce miasto odwiedzą niezależnie od siebie dwie sławy. Musisz koniecznie zdobyć ich względy. Oczywiście trzeba w tym celu śledzić najnowsze wiadomości w gazetach. Sławy chodzą wyłącznie do najlepszego w mieście lokalu dla VIP-ów.
+967|Timbuktu to bardzo trudny teren. Przy tak niskich zarobkach mieszkańców nie ma co liczyć na dobre obroty. Jeśli jednak hojnie wesprzesz burmistrza, będzie on mógł inwestować w rozwój miasta. Im więcej pieniędzy dostanie, tym więcej zbuduje biurowców i tym więcej japiszonów sprowadzi się do Timbuktu. Twój cel to obsłużyć 30 japiszonów.
+968|W Seulu trwa właśnie wielka impreza sportowa. Jedne zawody gonią drugie. Takie wydarzenie to zawsze znakomita okazja do rekordowych obrotów. Twoim zadaniem jest zarobić na tym święcie sportu jak najwięcej. W ciągu jednego dnia musisz obsłużyć co najmniej 50 gości.
+992|Wszyscy proletariusze w tym mieście\nwyszli od ciebie zadowoleni.
+993|Jako PIERWSZY zdobyłeś\nnajważniejsze grupy klientów.
+994|W twoich lokalach przebywa właśnie\nponad 40 mieszkańców miasta.
+995|Udało ci się podebrać\nklientów konkurencji.
+996|Zająłeś wszystkie 4 lokale\nw centrum miasta.
+997|Powierzone ci zadanie\nwykonałeś po mistrzowsku.
+998|Udało ci się zbudować dwa kościoły.
+999|Wszystkie sławy są po twojej stronie.
+1000|Obsłużyłeś 30 japiszonów.
+1001|Obsłużyłeś 50 gości w ciągu jednego dnia.
+1042|Budowa 2 kościołów
+1043|Budowa 5 kościołów
+1044|50 gości: VIP-y/japiszony
+1045|50 gości: proletariusze/dzieci
+1046|50 gości: dzieci
+1047|50 gości: nastolatki
+1048|50 gości: studenci
+1049|50 gości: proletariusze
+1050|50 gości: japiszony
+1051|50 gości: VIP-y
+1052|50 gości: emeryci
+1053|50 gości w jednym kwartale
+1054|100 podebranych klientów
+1082|Wygra pierwsza firma, która zbuduje 2 kościoły.
+1083|Wygra pierwsza firma, która zbuduje 5 kościołów.
+1084|Celem jest obsłużyć w jednym lokalu 50 gości, wyłącznie VIP-ów i japiszonów. Za każdego innego gościa stracisz dwóch zaliczonych już VIP-ów/japiszonów.
+1085|Celem jest obsłużyć w jednym lokalu 50 gości, wyłącznie proletariuszy i dzieci. Za każdego innego gościa stracisz dwóch zaliczonych już proletariuszy/dzieci.
+1086|Wygra pierwsza firma, która obsłuży 50 zadowolonych dzieci. Ich ocena musi przy tym przekraczać 60% .
+1087|Wygra pierwsza firma, która obsłuży 50 zadowolonych nastolatków. Ich ocena musi przy tym przekraczać 60% .
+1088|Wygra pierwsza firma, która obsłuży 50 zadowolonych studentów. Ich ocena musi przy tym przekraczać 60% .
+1089|Wygra pierwsza firma, która obsłuży 50 zadowolonych proletariuszy. Ich ocena musi przy tym przekraczać 60% .
+1090|Wygra pierwsza firma, która obsłuży 50 zadowolonych japiszonów. Ich ocena musi przy tym przekraczać 60% .
+1091|Wygra pierwsza firma, która obsłuży 50 zadowolonych VIP-ów. Ich ocena musi przy tym przekraczać 60% .
+1092|Wygra pierwsza firma, która obsłuży 50 zadowolonych emerytów. Ich ocena musi przy tym przekraczać 60% .
+1093|Wygrasz ten scenariusz, jeśli w ciągu jednego kwartału obsłużysz 50 gości w jednym lokalu.
+1094|W tym scenariuszu musisz podebrać konkurencji 100 potencjalnych klientów.
+1120|Stali bywalcy
+1121|Dla każdego coś miłego
+1122|Noc świętojańska
+1123|Podbieranie klientów
+1124|Panowanie nad miastem
+1125|Podział na kasty
+1126|Mieszanka kultur
+1127|Wyższe sfery
+1128|Pomoc rozwojowa
+1129|Święto sportu
+1425|\n\n\nPrzeciwnicy: 3\nPunkty doświadczenia: %d\nCzas: 3 lata\n\n\nCel:\nkażdy proletariusz musi odwiedzić twój lokal.\n
+1426|\n\n\nPrzeciwnicy: 3\nPunkty doświadczenia: %d\nCzas: 3 lata\n\n\nCel:\njako PIERWSZY zadowolić po 20 emerytów, proletariuszy i japiszonów.\n
+1427|\n\n\nPrzeciwnicy: 3\nPunkty doświadczenia: %d\nCzas: 2 lata\n\n\nCel:\n40 osób jednocześnie w twoich lokalach.\n
+1428|\n\n\nPrzeciwnicy: 3\nPunkty doświadczenia: %d\nCzas: 3 lata\n\n\nCel:\npodebrać konkurencji 40 klientów.\n
+1429|\n\n\nPrzeciwnicy: 1\nPunkty doświadczenia: %d\nCzas: 4 lata\n\n\nCel:\nzajmij wszystkie 4 lokale w centrum.\n
+1430|\n\n\nPrzeciwnicy: 1\nPunkty doświadczenia: %d\nCzas: 2 lata\n\n\nCel:\n30 VIP-ów i japiszonów oraz 30 proletariuszy i dzieci jako goście.\n
+1431|\n\n\nPrzeciwnicy: 3\nPunkty doświadczenia: %d\nCzas: 10 lat\n\n\nCel:\nzbuduj 2 kościoły.\n
+1432|\n\n\nPrzeciwnicy: 4\nPunkty doświadczenia: %d\nCzas: 1,5 roku\n\n\nCel:\nwszystkie sławy muszą odwiedzić twój lokal.\n
+1433|\n\n\nPrzeciwnicy: 2\nPunkty doświadczenia: %d\nCzas: 8 lat\n\n\nCel:\n30 japiszonów jako goście.\n
+1434|\n\n\nPrzeciwnicy: 2\nPunkty doświadczenia: %d\nCzas: 6 lat\n\n\nCel:\n50 gości w jednym lokalu w ciągu jednego dnia!\n
+1564|Prosimy o włożenie płyty Pizza Syndicate Mission CD.
+1572|Taka pizza już istnieje.\nCzy chcesz ją zastąpić?
+1573|Zapisz pizzę
+1574|Pizza została zapisana.
+1575|Nie można zapisać pizzy.\nBłąd zapisu!
+1576|Wczytaj pizzę
+1577|Nie masz jeszcze żadnej zapisanej pizzy!
+1578|Pizza została wczytana.
+1579|Nie można wczytać pizzy.
+1580|Masz już w ofercie pizzę %s.
+1581|\n\n\nGoście razem: %d , potrzeba: %d $
+1582|\n\n\nProletariusze jako goście: %d, potrzeba: %d
+1583|\n\n\nGoście w lokalach: %d , potrzeba: %d 
+1584|\n\n\nEmeryci jako goście: %d, potrzeba %d\nJapiszony jako goście: %d, potrzeba %d\nProletariusze jako goście: %d, potrzeba %d
+1585|\n\n\nPodebrani klienci: %d , potrzeba: %d 
+1586|\n\n\nZajęte lokale w centrum: %d , potrzeba: %d
+1587|\n\n\nZbudowane kościoły: %d , potrzeba: %d
+1588|\n\n\nJapiszony/VIP-y jako goście: %d, potrzeba %d\nProletariusze/dzieci jako goście: %d, potrzeba %d
+1589|\n\n\nJapiszony jako goście: %d, potrzeba %d
+1590|\n\n\nSławy jako goście: %d, potrzeba: 2
+1591|Nowa moda w Hollywood: wszystkie sławy uwielbiają lokale z nowoczesnym wystrojem.
+1592|Burmistrz zbudował nowy biurowiec!
+1593|\n\n\nZbudowane kościoły: %d, potrzeba: %d
+1594|\n\n\nZadowolone dzieci: %d, potrzeba: %d
+1595|\n\n\nZadowolone nastolatki: %d, potrzeba: %d
+1596|\n\n\nZadowoleni studenci: %d, potrzeba: %d
+1597|\n\n\nZadowoleni proletariusze: %d, potrzeba: %d
+1598|\n\n\nZadowolone japiszony: %d, potrzeba: %d
+1599|\n\n\nZadowolone VIP-y: %d, potrzeba: %d
+1600|\n\n\nZadowoleni emeryci: %d, potrzeba: %d
+1601|\n\n\nLokal z największą liczbą gości: %d, potrzeba: %d
+1602|\n\n\nPodebrani klienci: %d, potrzeba: %d
+1603|\n\n\nJapiszony/VIP-y jako goście (najlepszy lokal): %d, potrzeba: %d
+1604|\n\n\nProletariusze/dzieci jako goście (najlepszy lokal): %d, potrzeba: %d
+name ath|Ateny
+name bom|Bombaj
+name jer|Jerozolima
+name kop|Kopenhaga
+name lis|Lizbona
+name seo|Seul
+name sto|Sztokholm
+name dan|Dania
+name ind|Indie
+name isr|Izrael
+name nor|Norwegia
+name por|Portugalia
+name swe|Szwecja
+menu 1|Przepisy
+menu 2|Tutaj możesz wczytać zapisane przepisy.
+menu 3|wczytaj
+menu 4|Przepisy
+menu 5|Tutaj możesz zapisać gotowe przepisy.
+menu 6|zapisz

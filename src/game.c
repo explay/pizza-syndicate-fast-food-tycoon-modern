@@ -1,0 +1,210 @@
+/* Frame rate unlock and in-memory patches for Pizza.exe.
+ * All addresses are absolute; the executable has no relocations. */
+#include "mod.h"
+#include <mmsystem.h>
+
+#define THISCALL __attribute__((thiscall))
+
+static const addr_t k_builds[] = {
+    { "Pizza Syndicate 1.02 (Polish)",
+      0x474d80, 0x452757, 0x49e84f, { 0x474dcd, 0x474e01, 0x474f4f },
+      0x4a40f7, 0x4a3d81, 0x4751d0, 0x475030, { 0x4a3bcb, 0x4a3d5c }, 0x4a3cf7, 0x4a3d1d, 0x4a385f, 0x4a3829,
+      0x54ddc8, 0x561ca4, 0x1d1fc, 0x1d214, 0x1d260 },
+    { "Fast Food Tycoon / Pizza Syndicate (English)",
+      0x4735c0, 0x450f72, 0x49cf9f, { 0x47360d, 0x473641, 0x47378f },
+      0x4a2867, 0x4a24f1, 0x473a10, 0x473870, { 0x4a233b, 0x4a24cc }, 0x4a2467, 0x4a248d, 0x4a1fcf, 0x4a1f99,
+      0x54ed70, 0x562d04, 0x1d204, 0x1d21c, 0x1d268 },
+    { "Pizza Syndicate + Mission CD (German)",
+      0x477750, 0x4ab4a2, 0x51b2ff, { 0x47779d, 0x4777d1, 0x47791f },
+      0x520bd7, 0x520864, 0x477ba0, 0x477a00, { 0x5206aa, 0x52083f }, 0x5207d9, 0x5207ff, 0x52033f, 0x520309,
+      0x556364, 0x574b94, 0x1d204, 0x1d21c, 0x1d268 },
+};
+const addr_t *g_a;
+
+/* All bytes we rely on must match; an unknown build is left untouched. */
+static BOOL matches(const addr_t *a)
+{
+    return !memcmp((void *)a->render, "\x83\xec\x10\x53\x55\x56\x57\x8b\xd9", 9)
+        && !memcmp((void *)a->idle_sleep, "\x6a\x14\xff\xd7", 4)
+        && !memcmp((void *)a->cursor_wait, "\x6a\x14\x57\xff\xd3", 5)
+        && *(BYTE *)a->render_call == 0xe8 && *(BYTE *)a->flip_call == 0xe8
+        && *(BYTE *)a->tip_call[0] == 0xe8 && *(BYTE *)a->tip_call[1] == 0xe8
+        && *(BYTE *)a->item_call == 0xe8 && *(BYTE *)a->cursor_call == 0xe8
+        && *(BYTE *)(a->set_view2 + 0x4c) == 0xe8 && *(BYTE *)(a->set_view2 + 0x78) == 0xe8
+        && !memcmp((void *)(a->render_call - 0x117), "\x39\x1d", 2)
+        && !memcmp((void *)(a->set_view2 + 0x15), "\x8d\xbe", 2)
+        && *(BYTE *)a->cursor_path == 0x74
+        && !memcmp((void *)a->cursor_mode, "\xf7\xdf\x83\xc7\x03", 5)
+        && *(DWORD *)a->screen_w == 800 && *(DWORD *)(a->screen_w + 4) == 600;
+}
+
+void patch_mem(DWORD a, const void *src, int n)
+{
+    DWORD o;
+    VirtualProtect((void *)a, n, PAGE_EXECUTE_READWRITE, &o);
+    memcpy((void *)a, src, n);
+    VirtualProtect((void *)a, n, o, &o);
+    FlushInstructionCache(GetCurrentProcess(), (void *)a, n);
+}
+
+DWORD call_target(DWORD site)
+{
+    return site + 5 + *(DWORD *)(site + 1);
+}
+
+/* Redirect an existing "call rel32" and return its old target. */
+DWORD patch_call(DWORD site, void *repl)
+{
+    DWORD old = call_target(site);
+    DWORD rel = (DWORD)repl - site - 5;
+    patch_mem(site + 1, &rel, 4);
+    return old;
+}
+
+/* --- traffic: the game moves cars and people once per drawn frame -------- */
+static void (THISCALL *o_iso_tick)(void *iso);
+static DWORD g_tick_ms;    /* 0 = with every frame, like the original */
+static int g_fps, g_traffic;
+static LONG g_frames, g_flips;
+
+typedef struct { void *iso; double next; } tick_t;
+static tick_t g_ticks[128];
+
+static double now_ms(void)
+{
+    static LARGE_INTEGER f;
+    LARGE_INTEGER c;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return c.QuadPart * 1000.0 / f.QuadPart;
+}
+
+static void THISCALL h_iso_tick(void *iso)
+{
+    double t = now_ms();
+    int i;
+    if (!g_tick_ms) { o_iso_tick(iso); return; }
+    for (i = 0; i < 128 && g_ticks[i].iso && g_ticks[i].iso != iso; i++) ;
+    if (i == 128) { memset(g_ticks, 0, sizeof g_ticks); i = 0; }
+    g_ticks[i].iso = iso;
+    if (t < g_ticks[i].next) return;
+    g_ticks[i].next += g_tick_ms;
+    if (g_ticks[i].next < t) g_ticks[i].next = t + g_tick_ms;
+    o_iso_tick(iso);
+}
+
+static void apply_speed(void)
+{
+    /* wait of the cursor thread; the main loop is handled by h_sleep */
+    BYTE wait = g_fps > 0 ? (BYTE)max(1, min(20, 1000 / g_fps)) : 20;
+    patch_mem(g_a->cursor_wait + 1, &wait, 1);
+    g_tick_ms = g_fps > 0 ? 1000 / max(1, min(100, g_traffic)) : 0;
+}
+
+void game_set_fps(int fps) { g_fps = fps; apply_speed(); }
+void game_set_traffic(int hz) { g_traffic = hz; apply_speed(); }
+
+/* The main loop sleeps 20 ms after each round. Sleep only for what is left of
+ * the frame instead. */
+static void (WINAPI *o_sleep)(DWORD);
+static void WINAPI h_sleep(DWORD ms)
+{
+    static double due;
+    if (g_fps > 0 && (DWORD)__builtin_return_address(0) == g_a->idle_sleep + 4) {
+        double t = now_ms(), frame = 1000.0 / g_fps;
+        due += frame;
+        if (due < t - frame || due > t + frame) due = t;
+        ms = max(1, (int)(due - t)); /* always give way to the game's other threads */
+    }
+    o_sleep(ms);
+}
+
+/* --- processor cores -----------------------------------------------------
+ * The game is not safe on several cores, so cnc-ddraw (singlecpu=true) keeps
+ * the whole process on one. Do that for the game's own threads only: the mod's
+ * workers and the renderer may use the others. */
+static HANDLE (WINAPI *o_thread)(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHREAD_START_ROUTINE, LPVOID, DWORD, LPDWORD);
+static HANDLE WINAPI h_thread(LPSECURITY_ATTRIBUTES a, SIZE_T n, LPTHREAD_START_ROUTINE f, LPVOID p, DWORD flags, LPDWORD id)
+{
+    HANDLE h = o_thread(a, n, f, p, flags | CREATE_SUSPENDED, id);
+    if (h) {
+        SetThreadAffinityMask(h, 1);
+        if (!(flags & CREATE_SUSPENDED)) ResumeThread(h);
+    }
+    return h;
+}
+
+void game_free_cores(void)
+{
+    DWORD_PTR own, all;
+    HANDLE p = GetCurrentProcess();
+    if (!SetThreadAffinityMask(GetCurrentThread(), 1)) return; /* keep it safe */
+    if (GetProcessAffinityMask(p, &own, &all) && own != all) SetProcessAffinityMask(p, all);
+    /* changing the process mask may reset the threads */
+    SetThreadAffinityMask(GetCurrentThread(), 1);
+}
+
+/* --- diagnostics --------------------------------------------------------- */
+typedef int (THISCALL *render_t)(void *w, int l, int t, int r, int b);
+static render_t o_render;
+static int THISCALL h_render(void *w, int l, int t, int r, int b)
+{
+    static int pl, pr;
+    if (l != pl || r != pr) mod_log("render rect %d,%d,%d,%d", l, t, r, b);
+    pl = l;
+    pr = r;
+    g_frames++;
+    BYTE *menu = *(BYTE **)g_a->menu;
+    BOOL city = menu && l == *(int *)(menu + g_a->m_view);
+    video_frame();
+    if (city) { /* zooming changes the view */
+        int *v = (int *)(menu + g_a->m_view);
+        l = v[0]; t = v[1]; r = v[2]; b = v[3];
+    }
+    return o_render(w, l, t, r, b);
+}
+
+typedef void (THISCALL *flip_t)(void *s);
+static flip_t o_flip;
+static void THISCALL h_flip(void *s)
+{
+    g_flips++;
+    o_flip(s);
+}
+
+static DWORD WINAPI stats(void *p)
+{
+    (void)p;
+    for (;;) {
+        LONG a = g_frames, b = g_flips;
+        Sleep(1000);
+        mod_log("city fps %ld, flips %ld", g_frames - a, g_flips - b);
+    }
+    return 0;
+}
+
+void game_init(void)
+{
+    for (int i = 0; i < (int)(sizeof k_builds / sizeof *k_builds) && !g_a; i++)
+        if (matches(&k_builds[i])) g_a = &k_builds[i];
+    if (!g_a) { mod_log("unknown game version, nothing patched"); return; }
+    mod_log("game: %s", g_a->name);
+
+    timeBeginPeriod(1);
+    g_fps = cfg_int("max_fps", 240);
+    g_traffic = cfg_int("traffic_hz", 32);
+    apply_speed();
+    o_iso_tick = (void *)patch_call(g_a->tick[0], h_iso_tick);
+    patch_call(g_a->tick[1], h_iso_tick);
+    patch_call(g_a->tick[2], h_iso_tick);
+    o_render = (render_t)patch_call(g_a->render_call, h_render);
+    o_sleep = hook_import("KERNEL32.dll", "Sleep", h_sleep);
+    o_thread = hook_import("KERNEL32.dll", "CreateThread", h_thread);
+    video_init();
+    intro_init();
+    if (cfg_int("log", 0)) {
+        o_flip = (flip_t)patch_call(g_a->flip_call, h_flip);
+        CreateThread(NULL, 0, stats, NULL, 0, NULL);
+    }
+}
+

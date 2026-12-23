@@ -1,0 +1,8 @@
+build/
+*.zip
+*.log
+*.exe
+*.dll
+*.piz
+*.res
+*.german
