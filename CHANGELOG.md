@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3
+
+- The bottom bar keeps its full width on every menu, so its icons no longer move when you change screens
+- Fixed: clicking a building in the full screen view switched the picture to 4:3
+- Fixed: a piece of the background showed through the city after zooming out with some magnifiers
+- Fixed: message boxes, such as "You don't own any branches!", had parts of the background around them
+
 ## 1.1.0
 
 - New: sharp text. Letters are drawn in the full resolution, at the same size and place as before. Switch it off with "Sharp text" on F10

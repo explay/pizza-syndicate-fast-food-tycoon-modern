@@ -20,6 +20,10 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Processor cores (`game_free_cores`, `h_thread`): cnc-ddraw with `singlecpu=true` pins the whole process to core 0. Only the game's own threads stay there now; the workers and the renderer use the rest
 - [x] Frame limiter (`h_sleep`): the main loop sleeps only for the rest of the frame
 - [x] Original 4:3 view (`widescreen=0`)
+- [x] Full screen view with the building panel (`g_full == SIDE`): the game asks for the view 0,0,625,600
+- [x] Repainting (`hook_repaint`): the game leaves out its background where the city covers it; it now compares with the original place of the view (`g_view`), and the hole is cleaned before popups are drawn. Found by its bytes, no address table
+- [x] Bottom bar on menu screens (`has_bar`, `menu_bar`): recognised by the panel between the icons
+- [x] Videos are 12 fps in the files (also those of the Mission CD). `log=1` shows the frames per second and the longest wait; 12 fps measured full screen and in message boxes
 - [x] Dragging the city (`drag_message`): done by the mod, because the game resets the pointer after every mouse message and counts queued ones twice
 - [x] `SetCursorPos`: cnc-ddraw overwrites the import, so `hook_setcursor` checks it twice a second and puts ours back in front
 - [x] Settings panel on F10 (`panel.c`), drawn with GDI over the final picture

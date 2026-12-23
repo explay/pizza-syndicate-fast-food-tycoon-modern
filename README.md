@@ -5,7 +5,7 @@ A widescreen, high frame rate and compatibility mod that makes the 1999 PC game 
 **[Download](https://github.com/explay/pizza-syndicate-fast-food-tycoon-modern/releases/latest)** · [Install](#install) · [Problems and questions](#problems-and-questions) · [Po polsku](#po-polsku) · [Auf Deutsch](#auf-deutsch)
 
 - Starts without the installer or administrator rights
-- True widescreen: the city and restaurant views show more of the map; menus stay 4:3 and centred
+- True widescreen: the city and restaurant views show more of the map; menus stay 4:3 and centred above a full-width bottom bar
 - Cleaner picture in 32-bit colour: no dither patterns in the menus, softer shadows, smooth edges and letters. The artwork itself is unchanged, and it can be switched off
 - Sharp, readable text in the full resolution, in the style of the original
 - The "bites out of the desktop" start animation covers the whole screen again

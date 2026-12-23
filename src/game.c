@@ -172,6 +172,19 @@ static void THISCALL h_flip(void *s)
     o_flip(s);
 }
 
+/* Videos: frames per second and the longest wait between two of them. */
+static void (WINAPI *o_smack_next)(void *);
+static LONG g_smack, g_smack_gap;
+static void WINAPI h_smack_next(void *s)
+{
+    static double last;
+    double t = now_ms();
+    g_smack++;
+    if (t - last < 2000) g_smack_gap = max(g_smack_gap, (LONG)(t - last));
+    last = t;
+    o_smack_next(s);
+}
+
 static DWORD WINAPI stats(void *p)
 {
     (void)p;
@@ -179,6 +192,8 @@ static DWORD WINAPI stats(void *p)
         LONG a = g_frames, b = g_flips;
         Sleep(1000);
         mod_log("city fps %ld, flips %ld", g_frames - a, g_flips - b);
+        LONG n = InterlockedExchange(&g_smack, 0), gap = InterlockedExchange(&g_smack_gap, 0);
+        if (n) mod_log("video fps %ld, longest wait %ld ms", n, gap);
     }
     return 0;
 }
@@ -205,6 +220,7 @@ void game_init(void)
     intro_init();
     if (cfg_int("log", 0)) {
         o_flip = (flip_t)patch_call(g_a->flip_call, h_flip);
+        o_smack_next = hook_import("smackw32.dll", "_SmackNextFrame@4", h_smack_next);
         CreateThread(NULL, 0, stats, NULL, 0, NULL);
     }
 }
