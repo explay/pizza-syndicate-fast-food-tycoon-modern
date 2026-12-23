@@ -1,6 +1,8 @@
 # Pizza Syndicate (Fast Food Tycoon) Modern
 
-A widescreen, high frame rate and compatibility mod that makes the 1999 PC game *Pizza Syndicate*, sold as *Fast Food Tycoon* in the US, playable on modern Windows. Tested on Windows 11.
+A widescreen, high frame rate and compatibility mod that makes the 1999 PC game *Pizza Syndicate*, sold as *Fast Food Tycoon* in the US, playable on modern Windows. It is the follow-up to *Pizza Tycoon* (*Pizza Connection*). Tested on Windows 11.
+
+**[Download](https://github.com/explay/pizza-syndicate-fast-food-tycoon-modern/releases/latest)** · [Install](#install) · [Problems and questions](#problems-and-questions) · [Po polsku](#po-polsku) · [Auf Deutsch](#auf-deutsch)
 
 - Starts without the installer or administrator rights
 - True widescreen: the city and restaurant views show more of the map; menus stay 4:3 and centred
@@ -60,7 +62,17 @@ Press F10 in the game, or edit `pizza-modern.ini`: `widescreen`, `max_fps`, `tra
 
 Leave `singlecpu=true` in `ddraw.ini`. The mod keeps the game itself on one processor core, which it needs, and uses the others for the picture.
 
+## Problems and questions
+
+**Does Pizza Syndicate / Fast Food Tycoon work on Windows 11?** Yes, with this mod and cnc-ddraw. Windows 10 should work too but has not been tested.
+
 **Black screen?** Set `renderer=opengl` in `ddraw.ini`, or `renderer=gdi` if that does not help.
+
+**Can I play in 1920x1080, 1440p or on other widescreen monitors?** Yes. The mod takes the shape of your main monitor and shows more of the city instead of stretching the picture. It was tested at 2560x1440.
+
+**The mouse pointer is too big or too small?** Hold Ctrl and turn the mouse wheel.
+
+**Where can I get the game?** This project cannot help with that; you need your own copy.
 
 ## Not fully tested yet
 
@@ -90,4 +102,8 @@ This is an unofficial fan project, not affiliated with or endorsed by the makers
 
 ## Po polsku
 
-Mod do gry *Pizza Syndicate* z 1999 roku na współczesny Windows: prawdziwy obraz panoramiczny, przybliżanie miasta, do 240 kl./s i czystsza grafika. Działa z polską wersją 1.02. Potrzebujesz własnej kopii gry. Pobierz [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw/releases), skopiuj `ddraw.dll` oraz `dsound.dll`, `ddraw.ini` i `pizza-modern.ini` z tego moda do folderu gry i uruchom `Pizza.exe`. Ustawienia są pod F10. Spolszczenie dodatku Mission CD: [polish-mission](polish-mission/README.md).
+Jak uruchomić *Pizza Syndicate* na Windows 11? Ten mod do gry z 1999 roku dodaje obsługę współczesnego Windowsa: prawdziwy obraz panoramiczny, przybliżanie miasta, do 240 kl./s i czystsza grafika. Działa z polską wersją 1.02. Potrzebujesz własnej kopii gry. Pobierz [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw/releases), skopiuj `ddraw.dll` oraz `dsound.dll`, `ddraw.ini` i `pizza-modern.ini` z tego moda do folderu gry i uruchom `Pizza.exe`. Ustawienia są pod F10. Spolszczenie dodatku Mission CD: [polish-mission](polish-mission/README.md).
+
+## Auf Deutsch
+
+Mod für *Pizza Syndicate* (1999) unter Windows 11: echtes Breitbild, Zoom in der Stadt, bis zu 240 Bilder pro Sekunde und saubereres Bild. Unterstützt wird die deutsche Version mit Mission CD (`Pizza_Mission.exe`); die CD oder ihr Abbild muss eingelegt sein. Kopiere `ddraw.dll` aus [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw/releases) sowie `dsound.dll`, `ddraw.ini` und `pizza-modern.ini` aus diesem Mod in den Spielordner und starte das Spiel. F10 öffnet die Einstellungen.
