@@ -172,6 +172,18 @@ static void THISCALL h_flip(void *s)
     o_flip(s);
 }
 
+/* The game reads videos from the disk while they play, so a busy or sleeping
+ * disk makes them stutter. Let Smacker load them completely at the start. */
+#define SMACKPRELOADALL 0x200
+static void *(WINAPI *o_smack_open)(const char *, DWORD, DWORD);
+static void *WINAPI h_smack_open(const char *name, DWORD flags, DWORD extra)
+{
+    double t = now_ms();
+    void *s = o_smack_open(name, flags | SMACKPRELOADALL, extra);
+    mod_log("video opened in %d ms", (int)(now_ms() - t));
+    return s;
+}
+
 /* Videos: frames per second and the longest wait between two of them. */
 static void (WINAPI *o_smack_next)(void *);
 static LONG g_smack, g_smack_gap;
@@ -215,6 +227,7 @@ void game_init(void)
     o_render = (render_t)patch_call(g_a->render_call, h_render);
     o_sleep = hook_import("KERNEL32.dll", "Sleep", h_sleep);
     o_thread = hook_import("KERNEL32.dll", "CreateThread", h_thread);
+    o_smack_open = hook_import("smackw32.dll", "_SmackOpen@12", h_smack_open);
     video_init();
     text_init();
     intro_init();

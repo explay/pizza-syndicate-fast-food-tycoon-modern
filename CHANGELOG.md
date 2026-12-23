@@ -6,6 +6,7 @@
 - Fixed: clicking a building in the full screen view switched the picture to 4:3
 - Fixed: a piece of the background showed through the city after zooming out with some magnifiers
 - Fixed: message boxes, such as "You don't own any branches!", had parts of the background around them
+- Videos are loaded completely before they start, so a slow or busy disk no longer makes them stutter
 
 ## 1.1.0
 
