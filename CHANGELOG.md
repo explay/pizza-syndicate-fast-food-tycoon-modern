@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - New: sharp text. Letters are drawn in the full resolution, at the same size and place as before. Switch it off with "Sharp text" on F10
 - Fixed: a second mouse pointer appeared while the settings panel was open
