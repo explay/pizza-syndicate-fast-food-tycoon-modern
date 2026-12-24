@@ -11,6 +11,8 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Pointer confined to the game when it comes to the front (`confine_pointer`)
 - [x] Output at twice the interface resolution (`OS`); the city is scaled separately (`enlarge`)
 - [x] Zoom 50-200% (`show_zoom`), limited by map size; pointer size (`compose_sprite`)
+- [x] Detail (`h_level`, `to_nominal`): the magnifiers are scales 1, 2, 4 (8 = overview) with their own graphics; the most detailed one that gives the same picture is used. The game must always find its own scale and view size (three copies) when it sets something, or cities open at the wrong place
+- [x] Mouse wheel on sliders (`wheel_slider`): objects of type 14; +0xf8/+0xfc/+0x100 minimum, maximum, value; +0x114/+0x118 track; +0x13c vertical. Moved by sending a press, a move and a release
 - [x] Polish build: all main menus, magnifiers, city switching and restaurant tabs open correctly at 100% zoom
 - [x] English build: zoom, magnifiers, full screen view
 - [x] German Mission CD build (`Pizza_Mission.exe`, 1,447,424 bytes): intro, menus, city, zoom and full screen view work; needs its disc or a mounted image.

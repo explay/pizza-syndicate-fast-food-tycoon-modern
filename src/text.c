@@ -53,6 +53,7 @@ typedef struct {
     int misses;             /* pictures since it was last seen */
     BOOL tip;               /* drawn on a surface of its own, which is where tooltips are made */
     BOOL lifted;
+    BOOL cut_r, cut_b;      /* cut off at the right or at the bottom */
     WORD px[];              /* w * h pixels before, then after drawing */
 } rec_t;
 static rec_t *g_rec[MAXREC];
@@ -363,7 +364,7 @@ static void THISCALL h_glyph(BYTE *f, BYTE *s, BYTE *data, int w2, int h, int xo
         if (g) q = malloc(sizeof *q + (r - l) * (b - t) * 4);
         if (q) {
             *q = (rec_t){ .g = g, .x = l, .y = t, .w = r - l, .h = b - t, .ox = ox, .oy = oy, .colour = colour(f),
-                         .tip = tip };
+                         .tip = tip, .cut_r = r < ox + w2 / 2, .cut_b = b < oy + h };
             for (int y = 0; y < q->h; y++) memcpy(q->px + y * q->w, px + (t + y) * pitch + l, q->w * 2);
         }
     }
@@ -427,7 +428,8 @@ void text_draw(DWORD *d, int pitch, int w, int h, BOOL tip, BOOL (*place)(int *x
         int gx = x + (r->ox - r->x) * SC + g->x, gy = y + (r->oy - r->y) * SC + g->y;
         /* a letter that is cut off stays so; others may be a little larger */
         int l = r->x > r->ox ? x : gx, t = r->y > r->oy ? y : gy;
-        int e = gx + g->w, b = gy + g->h;
+        int e = r->cut_r ? x + r->w * SC : gx + g->w, b = r->cut_b ? y + r->h * SC : gy + g->h;
+        e = min(e, gx + g->w); b = min(b, gy + g->h);
         l = max(0, max(l, gx)); t = max(0, max(t, gy)); e = min(w, e); b = min(h, b);
         int fr = r->colour >> 16, fg = r->colour >> 8 & 255, fb = r->colour & 255;
         for (int v = t; v < b; v++) {

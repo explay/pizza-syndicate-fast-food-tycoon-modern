@@ -42,7 +42,7 @@
  * a plain one and overlaps the gaps, so it is drawn separately on top. */
 static const int k_gap[GAPS] = { 410, 470, 530, 592, 650, 694 };
 static const int k_lit[GAPS + 1][2] = { /* extent of the lit icons */
-    { 344, 423 }, { 406, 480 }, { 465, 538 }, { 523, 604 }, { 582, 659 }, { 644, 703 }, { 681, 762 }
+    { 344, 423 }, { 404, 480 }, { 465, 538 }, { 523, 604 }, { 582, 659 }, { 644, 703 }, { 681, 762 }
 };
 static BOOL g_lit[GAPS + 1];
 static WORD g_idle[H - HB][UI_W]; /* the bottom bar without any lit icon */
@@ -61,7 +61,8 @@ static int g_gh;            /* game surface height */
 static const int k_zoom[] = { 2, 3, 4, 6, 8 };
 #define ZOOMS 5
 static int g_zoom_want = 2; /* what the player chose */
-static int g_zoom = 2;      /* what is shown; small maps cannot be zoomed out */
+static int g_zoom_now = 2;  /* what is shown; small maps cannot be zoomed out */
+static int g_zoom = 2;      /* the same for the graphics in use, see "detail" */
 #define ZS k_zoom[g_zoom]
 static volatile LONG g_wheel; /* zoom steps not handled yet */
 static int g_cursor_pct = 100;
@@ -219,19 +220,45 @@ static BOOL shade(WORD a, WORD b)
     return a >> 11 <= b >> 11 && (a >> 5 & 63) <= (b >> 5 & 63) && (a & 31) <= (b & 31);
 }
 
-/* Draw icon i in its place: all that differs between the rows s and old. */
+static int light_of(WORD c)
+{
+    return max(max(c >> 11, c >> 6 & 31), c & 31);
+}
+
+/* What a shadow or a glow that is s on old looks like on d instead. */
+static WORD moved(WORD s, WORD old, WORD d)
+{
+    int r = 0;
+    BOOL dark = shade(s, old);
+    int a = light_of(s) - light_of(old), n = max(1, 28 - light_of(old));
+    a = max(0, min(n, a)); /* strength of the glow, a / n */
+    for (int i = 0; i < 3; i++) {
+        static const int at[3] = { 11, 5, 0 }, top[3] = { 31, 63, 31 };
+        int p = s >> at[i] & top[i], q = old >> at[i] & top[i], b = d >> at[i] & top[i];
+        int v = dark ? (q ? b * p / q : b) : p + (b - q) * (n - a) / n;
+        r |= max(0, min(top[i], v)) << at[i];
+    }
+    return (WORD)r;
+}
+
+/* Draw icon i in its place: all that differs between the rows s and old. Its
+ * edges lie on the neighbours there, but not here. */
 static void one_icon(WORD *d, const WORD *s, const WORD *old, int i, int a, int b, BOOL top)
 {
     int l = i ? k_gap[i - 1] : 0, r = i < GAPS ? k_gap[i] : UI_W, to = shift_after(i - 1);
+#define SOLID(x) (s[x] != old[x] && !shade(s[x], old[x]))
     for (int x = max(CLOCK, a); x < b; x++) {
-        if (s[x] == old[x]) continue;
-        if (shade(s[x], old[x])) {
-            if (top) continue;
-            /* its shadow on the next icon stays there; a black outline does not */
-            if ((x < l || x >= r) && ((s[x] & 0xe71c) || !(old[x] & 0xc618))) continue;
+        BOOL out = x < l || x >= r;
+        /* the black outline, even where the neighbour is just as dark */
+        if (out && g_hot[i] && !(s[x] & 0xe71c) && (SOLID(x - 1) || SOLID(x + 1) || SOLID(x - 2) || SOLID(x + 2))) d[x + to] = s[x];
+        else if (s[x] == old[x]) continue;
+        else if (shade(s[x], old[x])) {
+            if (top || (out && (!g_hot[i] || x < l - 5 || x >= r + 5))) continue;
+            d[x + to] = out ? moved(s[x], old[x], d[x + to]) : s[x];
         }
-        d[x + to] = s[x];
+        else d[x + to] = out && !g_hot[i] ? moved(s[x], old[x], d[x + to]) : s[x];
     }
+#undef SOLID
 }
 
 /* Draw the lit icons: first the one of this screen, as it was before the
@@ -319,6 +346,11 @@ static BOOL has_bar(const WORD *s, int sp)
     BOOL had = g_bar && menu == last;
     last = menu;
     if (g_idle_menu < 0 || !g_extra) return FALSE;
+    /* a window that lies over the bar, like the news: it covers the money */
+    int over = 0;
+    for (int y = HP + 3; y < HP + 23; y++)
+        for (int x = 60; x < 200; x++) over += s[y * sp + x] != g_idle[y - HB][x];
+    if (over > 400) return FALSE;
     for (int i = 0; i < GAPS; i++) {
         int n = 0;
         for (int y = HP + 8; y < H - 8; y++) n += !memcmp(s + y * sp + k_gap[i] - 1, g_idle[y - HB] + k_gap[i] - 1, 4);
@@ -1049,6 +1081,8 @@ static int g_drag_x, g_drag_y; /* the last position */
 static BOOL g_warped;       /* old positions may still arrive */
 static DWORD g_warp_time;
 static BOOL g_keep_pointer; /* the game is about to move the pointer itself */
+static DWORD g_sliding;     /* when the wheel moved a slider; the real pointer stays */
+#define SLIDING (GetTickCount() - g_sliding < 150)
 static volatile LONG g_pan_x, g_pan_y; /* output pixels, not scrolled yet */
 
 #define MENU(o) (*(int *)(*(BYTE **)g_a->menu + (o)))
@@ -1125,6 +1159,62 @@ static void refresh(void)
     if (g_front) present(FALSE);
 }
 
+/* --- mouse wheel on lists and long texts ----------------------------------
+ * The game's windows are trees of objects. A slider (type 14) is moved by
+ * taking its handle with the mouse, so that is what the wheel does. The game
+ * handles the three messages in one go. */
+typedef struct { int x, y, y0, y1; double pos, lines; } slider_t;
+#define INT(p, o) (*(int *)((p) + (o)))
+#define FLT(p, o) (*(float *)((p) + (o)))
+
+static void find_slider(BYTE *o, int dx, int dy, int depth, int mx, int my, slider_t *best, int *score)
+{
+    for (; o && depth < 12; o = *(BYTE **)(o + 0xc)) {
+        int f = INT(o, 0x24), x = dx, y = dy;
+        if (!(f & 1)) continue;
+        if (f & 0x10) x += *(short *)(o + 0x44), y += *(short *)(o + 0x46);
+        if (INT(o, 0x14) == 14 && INT(o, 0x13c) && !INT(o, 0x138) && FLT(o, 0xfc) > FLT(o, 0xf8)) {
+            slider_t s;
+            BYTE *pic = *(BYTE **)(o + 0x38);
+            int px = 0, py = 0;
+            if (pic && pic[4] & 4) px = *(short *)(pic + 0xa), py = *(short *)(pic + 0xc);
+            s.x = (int)FLT(o, 0x104) + x + px;
+            s.y0 = (int)FLT(o, 0x114) + y + py;
+            s.y1 = (int)FLT(o, 0x118) + y + py;
+            s.lines = FLT(o, 0xfc) - FLT(o, 0xf8);
+            s.pos = (FLT(o, 0x100) - FLT(o, 0xf8)) / s.lines;
+            s.y = s.y0 + (int)(s.pos * (s.y1 - s.y0) + .5);
+            /* the list is left of its slider, at the same height */
+            int n = abs(s.x - mx) + (mx > s.x + 20 ? 300 : 0) + (my < s.y0 - 30 || my > s.y1 + 30 ? 1000 : 0);
+            if (s.y1 > s.y0 && n < *score) *best = s, *score = n;
+        }
+        find_slider(*(BYTE **)(o + 0x10), x, y, depth + 1, mx, my, best, score);
+    }
+}
+
+static BOOL wheel_slider(HWND w, int n)
+{
+    if (!g_a || !*(BYTE **)g_a->menu || g_cur_x >= UI_W) return FALSE;
+    int score = 1 << 30;
+    slider_t s;
+    BYTE *top[3] = { (BYTE *)MENU(0x1d1b8), (BYTE *)MENU(0x1d1b4), (BYTE *)MENU(g_a->m_id - 0x20) };
+    for (int i = 0; i < 3 && score == 1 << 30; i++)
+        if (top[i] && top[i][0x24] & 1) find_slider(*(BYTE **)(top[i] + 0x10), 0, 0, 0, g_cur_x, g_cur_y, &s, &score);
+    if (score == 1 << 30) return FALSE;
+    int len = s.y1 - s.y0, to;
+    if (s.lines >= 2) { /* whole lines, up to three */
+        int line = (int)(s.pos * s.lines + .5) - n * max(1, min(3, (int)(s.lines / 4)));
+        to = s.y0 + (int)(max(0, min(s.lines, line)) * len / s.lines + .5);
+    } else to = max(s.y0, min(s.y1, s.y - n * len / 10));
+    if (to == s.y) return TRUE;
+    g_sliding = GetTickCount();
+    o_wndproc(w, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(s.x, s.y));
+    o_wndproc(w, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(s.x, to));
+    o_wndproc(w, WM_LBUTTONUP, 0, MAKELPARAM(s.x, to));
+    o_wndproc(w, WM_MOUSEMOVE, 0, MAKELPARAM(g_cur_x, g_cur_y));
+    return TRUE;
+}
+
 static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     g_wnd = w;
@@ -1169,7 +1259,7 @@ static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             cfg_save("cursor_size", g_cursor_pct);
             refresh();
         }
-        else InterlockedExchangeAdd(&g_wheel, n);
+        else if (wp & (MK_LBUTTON | MK_RBUTTON) || !wheel_slider(w, n)) InterlockedExchangeAdd(&g_wheel, n);
         return 0;
     }
     if (m == WM_KEYDOWN && (wp == VK_ADD || wp == VK_SUBTRACT))
@@ -1190,6 +1280,7 @@ static ATOM WINAPI h_register(const WNDCLASSA *c)
 
 static BOOL WINAPI h_setcursor(int x, int y)
 {
+    if (SLIDING) return TRUE;
     if (g_keep_pointer) { /* the end of a drag, see above */
         g_keep_pointer = FALSE;
         return TRUE;
@@ -1243,8 +1334,11 @@ static void key_hole(BOOL corner)
 static int view_w(int zoom) { return (VIEW_W * OS * 2 + k_zoom[zoom] - 1) / k_zoom[zoom]; }
 static int view_h(int zoom) { return (VIEW_H * OS * 2 + k_zoom[zoom] - 1) / k_zoom[zoom]; }
 
+void *detour(DWORD at, int n, void *repl);
 static void *g_world;       /* owner of the relocated view */
 static RECT g_view;         /* where the game believes the view to be */
+
+static void to_nominal(void);
 
 /* The hidden view always has its full height; popups that make the game shrink
  * it are drawn on the interface and simply cover it. */
@@ -1254,6 +1348,7 @@ static void relocate(const char *who, void *w, int *l, int *t, int *r, int *b)
     int full = *l || *t || *b != H ? NORMAL : *r == UI_W ? FULL : *r == HR ? SIDE : NORMAL;
     g_view = (RECT){ *l, *t, *r, *b };
     if (full || (*l >= HL - 1 && *l <= HL + 1 && *r >= HR - 1 && *r <= HR + 1)) {
+        to_nominal();
         g_world = w;
         g_full = full;
         /* the game now repaints its background panel over the hole */
@@ -1286,10 +1381,78 @@ static int *g_scrolled;
 static int g_world_view;    /* offset of the view rect in the world object */
 #define MAP(o) (*(int *)(map + (o)))
 
-/* Does the map fill the view at this zoom? */
-static BOOL map_fits(BYTE *map, int zoom)
+#define VIEW(i) (((int *)(map + 0xcf7c))[i])
+#define SCALE (*(int *)(*(BYTE **)(map + 0xcf78) + 0x5b64))
+
+/* --- detail ----------------------------------------------------------------
+ * The magnifiers show the city at 1/1, 1/2 or 1/4 of its size, each with its
+ * own graphics. Enlarging the small ones looks coarse. So the most detailed
+ * graphics are used that give the same picture: 1/4 at 200% is 1/1 at 50%.
+ * Whenever the game sets a scale or a view itself, it finds its own scale. */
+static int g_scale = 1;     /* what the game asked for */
+static BYTE *g_ours;        /* the map that has a different one from us */
+static void (THISCALL *o_level)(BYTE *map, int w, int h, int scale, int zero);
+
+static int zoom_index(int k)
 {
-    return MAP(0x84) * MAP(0xcfa0) >= view_w(zoom) && MAP(0x88) / 2 * MAP(0xcfa4) >= view_h(zoom);
+    for (int i = 0; i < ZOOMS; i++) if (k_zoom[i] == k) return i;
+    return -1;
+}
+
+/* A map of a city, at one of these three scales? */
+static BOOL is_city_map(BYTE *map)
+{
+    int w = MAP(0x84);
+    return MAP(0xcf9c) == 2 && MAP(0x88) * 2 == w && (w == 64 || w == 32 || w == 16) && g_scale <= 4;
+}
+
+static void to_nominal(void)
+{
+    BYTE *map = g_ours;
+    if (!map) return;
+    g_ours = NULL;
+    int old = 64 / MAP(0x84);
+    double x = (MAP(0x6c) + (VIEW(2) - VIEW(0)) / 2.0) * old / g_scale;
+    double y = (MAP(0x70) + (VIEW(3) - VIEW(1)) / 2.0) * old / g_scale;
+    o_level(map, 64 / g_scale, 32 / g_scale, g_scale, 0);
+    g_zoom = g_zoom_now;
+    /* the game keeps the view in three places */
+    int *view[3] = { &VIEW(0), (int *)((BYTE *)g_world + g_world_view), (int *)(*(BYTE **)g_a->menu + g_a->m_view) };
+    for (int i = 0; i < 3; i++)
+        if (view[i][0] == VX) view[i][2] = VX + view_w(g_zoom), view[i][3] = HT + view_h(g_zoom);
+    g_set_scroll(map, max(0, (int)(x - (VIEW(2) - VIEW(0)) / 2.0)), max(0, (int)(y - (VIEW(3) - VIEW(1)) / 2.0)));
+}
+
+static void THISCALL h_level(BYTE *map, int w, int h, int scale, int zero)
+{
+    const BYTE *from = __builtin_return_address(0);
+    /* one function copies the scale of the current map to another map */
+    BOOL copy = from[0] == 0x81 && from[1] == 0xc7 && !memcmp(from + 6, "\x8d\x8e\x7c\xcf", 4);
+    if (copy && g_ours) scale = g_scale, w = 64 / scale, h = 32 / scale;
+    to_nominal();
+    o_level(map, w, h, scale, zero);
+    g_scale = max(1, scale);
+}
+
+/* The function is the same in all known builds, so it is found by its bytes. */
+static void hook_level(void)
+{
+    BYTE *base = (BYTE *)GetModuleHandleA(NULL), *at = NULL;
+    IMAGE_NT_HEADERS *nt = (void *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    BYTE *p = base + nt->OptionalHeader.BaseOfCode, *end = p + nt->OptionalHeader.SizeOfCode - 0x100;
+    for (; p < end && !at; p++)
+        if (*p == 0x56 && !memcmp(p, "\x56\x8b\xf1\x57\x8b\x86\x78\xcf\0\0\x83\xc0\x04\x50\xff\x15", 16)
+            && !memcmp(p + 0x14, "\x8b\x96\x78\xcf\0\0\x33\xc9\x8b\x7c\x24\x14\xb0\x01\x89\x8a\xa4\x5b", 18)) at = p;
+    if (at) o_level = detour((DWORD)at, 10, h_level);
+    else mod_log("scale function not found");
+}
+
+/* Does the map fill the view at this zoom? scale: what the map has, compared to
+ * what the zoom is meant for. */
+static BOOL map_fits(BYTE *map, int zoom, int has, int meant)
+{
+    return MAP(0x84) * MAP(0xcfa0) * has * k_zoom[zoom] >= VIEW_W * OS * 2 * meant
+        && MAP(0x88) / 2 * MAP(0xcfa4) * has * k_zoom[zoom] >= VIEW_H * OS * 2 * meant;
 }
 
 static void scroll_to(BYTE *map, int x, int y)
@@ -1298,17 +1461,17 @@ static void scroll_to(BYTE *map, int x, int y)
     *g_scrolled = 1; /* updates the frame on the small map */
 }
 
-static void show_zoom(BYTE *map, int zoom)
+/* The map changes from scale has to scale use, and to a zoom step for it. */
+static void show_zoom(BYTE *map, int zoom, int has, int use)
 {
-    int px = VIEW_W * OS / 2, py = VIEW_H * OS / 2, x, y, old = ZS;
+    int px = VIEW_W * OS / 2, py = VIEW_H * OS / 2, old = ZS;
     int *rect = (int *)(*(BYTE **)g_a->menu + g_a->m_view);
     /* keep the spot under the pointer in place */
     if (g_cur_x >= UI_W) px = g_out_x - X0 * OS, py = g_out_y - Y0 * OS;
-    x = MAP(0x6c) + px * 2 / old;
-    y = MAP(0x70) + py * 2 / old;
+    double u = (MAP(0x6c) + px * 2.0 / old) * has / use, v = (MAP(0x70) + py * 2.0 / old) * has / use;
+    if (use != has) o_level(map, 64 / use, 32 / use, use, 0);
     g_zoom = zoom;
-    x -= px * 2 / ZS;
-    y -= py * 2 / ZS;
+    int x = (int)floor(u - px * 2.0 / ZS + .5), y = (int)floor(v - py * 2.0 / ZS + .5);
     /* like the game's own function, but that one repaints the whole screen */
     rect[0] = VX;
     rect[1] = HT;
@@ -1323,7 +1486,7 @@ static void show_zoom(BYTE *map, int zoom)
         g_cur_y = g_out_y;
         to_game(&g_cur_x, &g_cur_y);
     }
-    mod_log("zoom %d%%, map %dx%d, scroll %d,%d", ZS * 25, MAP(0x84) * MAP(0xcfa0),
+    mod_log("zoom %d%% at 1/%d for 1/%d, map %dx%d, scroll %d,%d", ZS * 25, use, g_scale, MAP(0x84) * MAP(0xcfa0),
             MAP(0x88) / 2 * MAP(0xcfa4), MAP(0x6c), MAP(0x70));
 }
 
@@ -1337,13 +1500,28 @@ static void zoom_and_scroll(void)
     last = now;
     int px = InterlockedExchange(&g_pan_x, 0), py = InterlockedExchange(&g_pan_y, 0);
     if (!map) return;
+    /* another magnifier: stay at the same place. The game tries that too, but
+     * for the size of its own view. */
+    static BYTE *last_map;
+    static int last_scale;
+    static double cx, cy;
+    if (g_ours && g_ours != map) to_nominal();
+    BOOL city = is_city_map(map);
+    int has = city ? 64 / MAP(0x84) : 1, meant = city ? g_scale : 1;
+    if (city && map == last_map && g_scale != last_scale)
+        g_set_scroll(map, max(0, (int)(cx / has - view_w(g_zoom) / 2)), max(0, (int)(cy / has - view_h(g_zoom) / 2)));
     if (n) {
-        g_zoom_want = max(0, min(ZOOMS - 1, g_zoom + n));
-        while (g_zoom_want < ZOOMS - 1 && !map_fits(map, g_zoom_want)) g_zoom_want++;
+        g_zoom_want = max(0, min(ZOOMS - 1, g_zoom_now + n));
+        while (g_zoom_want < ZOOMS - 1 && !map_fits(map, g_zoom_want, has, meant)) g_zoom_want++;
         cfg_save("zoom", k_zoom[g_zoom_want] * 25);
     }
-    for (z = g_zoom_want; z < ZOOMS - 1 && !map_fits(map, z); z++) ;
-    if (z != g_zoom) show_zoom(map, z);
+    for (z = g_zoom_want; z < ZOOMS - 1 && !map_fits(map, z, has, meant); z++) ;
+    g_zoom_now = z;
+    int use = o_level ? 1 : meant, k;
+    while (use < meant && (k_zoom[z] * use % meant || zoom_index(k_zoom[z] * use / meant) < 0)) use *= 2;
+    k = zoom_index(k_zoom[z] * use / meant);
+    if (k != g_zoom || use != has) show_zoom(map, k, has, use);
+    g_ours = use != meant ? map : NULL;
 
     if (px || py) { /* the city moves exactly as far as the mouse */
         qx += px * 2.0 / ZS;
@@ -1360,7 +1538,7 @@ static void zoom_and_scroll(void)
         dx = (HELD(VK_RIGHT) || (wasd && HELD('D'))) - (HELD(VK_LEFT) || (wasd && HELD('A')));
         dy = (HELD(VK_DOWN) || (wasd && HELD('S'))) - (HELD(VK_UP) || (wasd && HELD('W')));
     }
-    if (!dx && !dy) { rx = ry = 0; return; }
+    if (!dx && !dy) rx = ry = 0;
     /* the speed is per interface pixel, so it looks the same at any zoom */
     rx += dx * (double)g_scroll_speed * dt / 1000 * 4 / ZS;
     ry += dy * (double)g_scroll_speed * dt / 1000 * 4 / ZS;
@@ -1369,6 +1547,10 @@ static void zoom_and_scroll(void)
         rx -= (int)rx;
         ry -= (int)ry;
     }
+    last_map = city ? map : NULL;
+    last_scale = g_scale;
+    cx = (MAP(0x6c) + view_w(g_zoom) / 2.0) * use;
+    cy = (MAP(0x70) + view_h(g_zoom) / 2.0) * use;
 }
 
 typedef void (THISCALL *sprite_t)(void *s, void *surface, int x, int y);
@@ -1408,9 +1590,9 @@ static void draw_pair(sprite_t fn, void *s, void *surface, int at, int dx, int d
 }
 
 /* The pointer may have jumped between screen areas since x, y were computed. */
-static void offset(int *d, int x, int y)
+static void offset(int *d, int x, int y, int most)
 {
-    if (abs(x - g_cur_x) < CUR / 2 && abs(y - g_cur_y) < CUR / 2)
+    if (!SLIDING && abs(x - g_cur_x) < most && abs(y - g_cur_y) < most)
         d[0] = x - g_cur_x, d[1] = y - g_cur_y;
 }
 
@@ -1419,7 +1601,7 @@ static void THISCALL h_item(void *s, void *surface, int x, int y)
     static int d[2];
     begin_pass(surface);
     g_item_on = TRUE;
-    offset(d, x, y);
+    offset(d, x, y, CUR / 2);
     draw_pair(o_sprite, s, surface, g_gw + TIP + 2 * CUR + CUR / 2, d[0], CUR / 2 + d[1]);
 }
 
@@ -1430,7 +1612,7 @@ static void THISCALL h_cursor(void *s, void *surface, int x, int y)
     int at = g_gw + TIP + CUR / 2;
     begin_pass(surface);
     g_cur_on = TRUE;
-    offset(d, x, y);
+    offset(d, x, y, 40);
     draw_pair(o_cursor, s, surface, at, d[0], CUR / 2 + d[1]);
     /* the position it remembers */
     *(int *)((BYTE *)s + 0x98) += x - (at + d[0] + CUR);
@@ -1562,6 +1744,7 @@ void video_init(void)
     o_view1 = detour(g_a->set_view1, 7, h_view1);
     o_view2 = detour(g_a->set_view2, 7, h_view2);
     hook_repaint();
+    hook_level();
     o_sprite = (sprite_t)patch_call(g_a->tip_call[0], h_tip);
     patch_call(g_a->tip_call[1], h_tip);
     patch_call(g_a->item_call, h_item);
