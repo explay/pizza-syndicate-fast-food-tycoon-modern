@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- The areas next to 4:3 screens are calmer: a dark, soft wash of the colours of the screen instead of a mirrored picture
+- Fixed: on menu screens, the picture switched between 4:3 and the full-width bar while the pointer was over the icons (since 1.0.3)
+- Fixed: icons that grow under the pointer were cut off next to a lit icon
+
 ## 1.0.3
 
 - The bottom bar keeps its full width on every menu, so its icons no longer move when you change screens

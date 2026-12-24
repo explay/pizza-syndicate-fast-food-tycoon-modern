@@ -9,6 +9,7 @@
  * The final picture has OS times the resolution of the interface. The city is
  * scaled separately, so zooming out shows more of it without losing detail. */
 #include "mod.h"
+#include <math.h>
 #include <mmsystem.h>
 #include <ddraw.h>
 #include <stdio.h>
@@ -41,11 +42,16 @@
  * a plain one and overlaps the gaps, so it is drawn separately on top. */
 static const int k_gap[GAPS] = { 410, 470, 530, 592, 650, 694 };
 static const int k_lit[GAPS + 1][2] = { /* extent of the lit icons */
-    { 344, 412 }, { 407, 474 }, { 466, 533 }, { 526, 593 }, { 586, 649 }, { 646, 695 }, { 687, 760 }
+    { 344, 423 }, { 406, 480 }, { 465, 538 }, { 523, 604 }, { 582, 659 }, { 644, 703 }, { 681, 762 }
 };
 static BOOL g_lit[GAPS + 1];
 static WORD g_idle[H - HB][UI_W]; /* the bottom bar without any lit icon */
 static int g_idle_menu = -1;      /* the screen it was taken from */
+/* The bar before the pointer lit a second icon. What has changed since then is
+ * that icon, even where it covers its neighbour. */
+static WORD g_base[H - HB][UI_W];
+static int g_base_menu = -1, g_base_lit;
+static BOOL g_hot[GAPS + 1];      /* icons lit after g_base was taken */
 
 static int g_extra;         /* additional width, 0 = 4:3 */
 static int g_out, g_gw, g_sw, g_vw; /* interface, game, surface, view width */
@@ -184,29 +190,66 @@ static int chroma(WORD c)
 /* Find the lit icons; plain ones are grey. Without any, remember the bar. */
 static void find_lit(const WORD *s, int sp)
 {
-    int total = 0;
+    int total = 0, lit = 0, menu = *(int *)(*(BYTE **)g_a->menu + g_a->m_id);
     for (int i = 0; i <= GAPS; i++) {
         int n = 0, mid = (k_lit[i][0] + k_lit[i][1]) / 2;
         for (int y = HP + 8; y < H - 10; y += 2)
             for (int x = mid - 14; x < mid + 14; x += 2) n += chroma(s[y * sp + x]) > 8;
         g_lit[i] = n > 20;
         total += n;
+        lit += g_lit[i];
     }
+    /* on a screen without an icon of its own, the lit one is under the pointer */
+    if (!lit || (lit == 1 && !(g_base_menu == menu && g_base_lit < 0))) {
+        for (int y = HB; y < H; y++) memcpy(g_base[y - HB], s + y * sp, UI_W * 2);
+        g_base_menu = menu;
+        g_base_lit = -1;
+        for (int i = 0; i <= GAPS; i++) if (g_lit[i]) g_base_lit = i;
+    }
+    BOOL known = g_base_menu == menu && (g_base_lit < 0 || g_lit[g_base_lit]);
+    for (int i = 0; i <= GAPS; i++) g_hot[i] = known && g_lit[i] && i != g_base_lit;
     if (total || !g_city) return;
     for (int y = HB; y < H; y++) memcpy(g_idle[y - HB], s + y * sp, UI_W * 2);
-    g_idle_menu = *(int *)(*(BYTE **)g_a->menu + g_a->m_id);
+    g_idle_menu = menu;
 }
 
-/* Draw the pixels of lit icons, i.e. all that differs from the plain bar. */
-static void lit_icons(WORD *d, const WORD *s, const WORD *idle, int count)
+/* Is a only a shadow on b? */
+static BOOL shade(WORD a, WORD b)
 {
-    for (int i = 0; i < count; i++) {
-        if (!g_lit[i]) continue;
-        int a = max(CLOCK, k_lit[i][0] - 4), b = min(PANEL_END, k_lit[i][1] + 4), to = shift_after(i - 1);
-        if (i && g_lit[i - 1]) a = k_gap[i - 1];
-        if (i < GAPS && g_lit[i + 1]) b = k_gap[i];
-        for (int x = a; x < b; x++) if (s[x] != idle[x]) d[x + to] = s[x];
+    return a >> 11 <= b >> 11 && (a >> 5 & 63) <= (b >> 5 & 63) && (a & 31) <= (b & 31);
+}
+
+/* Draw icon i in its place: all that differs between the rows s and old. */
+static void one_icon(WORD *d, const WORD *s, const WORD *old, int i, int a, int b, BOOL top)
+{
+    int l = i ? k_gap[i - 1] : 0, r = i < GAPS ? k_gap[i] : UI_W, to = shift_after(i - 1);
+    for (int x = max(CLOCK, a); x < b; x++) {
+        if (s[x] == old[x]) continue;
+        if (shade(s[x], old[x])) {
+            if (top) continue;
+            /* its shadow on the next icon stays there; a black outline does not */
+            if ((x < l || x >= r) && ((s[x] & 0xe71c) || !(old[x] & 0xc618))) continue;
+        }
+        d[x + to] = s[x];
     }
+}
+
+/* Draw the lit icons: first the one of this screen, as it was before the
+ * pointer lit another, then that one. */
+static void lit_icons(WORD *d, const WORD *s, const WORD *idle, int count, int y)
+{
+    const WORD *base = g_base[y - HB];
+    BOOL hot = FALSE, top = y < HP + 6; /* some screens cast a shadow on the top rows */
+    for (int i = 0; i <= GAPS; i++) hot |= g_hot[i];
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < count; i++) {
+            if (!g_lit[i] || g_hot[i] != pass) continue;
+            int a = k_lit[i][0], b = k_lit[i][1];
+            if (i && g_lit[i - 1] && g_hot[i - 1] == pass) a = k_gap[i - 1];
+            if (i < GAPS && g_lit[i + 1] && g_hot[i + 1] == pass) b = k_gap[i];
+            if (pass) one_icon(d, s, base, i, a, b, FALSE);
+            else one_icon(d, hot ? base : s, idle, i, a, b, top);
+        }
 }
 
 static int by_value(const void *a, const void *b)
@@ -244,7 +287,7 @@ static void bottom_bar(WORD *d, const WORD *s, int y)
         for (int i = 0; i < count; i++)
             if (g_lit[i]) memcpy(t + k_lit[i][0] - 4, idle + k_lit[i][0] - 4, (k_lit[i][1] - k_lit[i][0] + 8) * 2);
         bar(d, t, CUT_RIM, 40);
-        if (have) lit_icons(d, s, idle, count);
+        if (have) lit_icons(d, s, idle, count, y);
         return;
     }
     memcpy(t + CLOCK, idle + CLOCK, (PANEL_END - CLOCK) * 2);
@@ -263,21 +306,27 @@ static void bottom_bar(WORD *d, const WORD *s, int y)
         to = gap_end(i);
     }
     memcpy(d + to, t + from, (UI_W - from) * 2);
-    if (have) lit_icons(d, s, idle, GAPS + 1);
+    if (have) lit_icons(d, s, idle, GAPS + 1, y);
 }
 
-/* Does this screen have the bottom bar? Look at the panel between the icons;
- * a lit icon may cover some of these places. */
+/* Does this screen have the bottom bar? Look at the panel between the icons.
+ * The icon of the screen and the one under the pointer are lit, and each covers
+ * two of the six places. Needs find_lit. */
 static BOOL has_bar(const WORD *s, int sp)
 {
-    int same = 0;
+    static int last;
+    int same = 0, covered = 0, menu = *(int *)(*(BYTE **)g_a->menu + g_a->m_id);
+    BOOL had = g_bar && menu == last;
+    last = menu;
     if (g_idle_menu < 0 || !g_extra) return FALSE;
     for (int i = 0; i < GAPS; i++) {
         int n = 0;
         for (int y = HP + 8; y < H - 8; y++) n += !memcmp(s + y * sp + k_gap[i] - 1, g_idle[y - HB] + k_gap[i] - 1, 4);
-        same += n > (H - HP - 16) * 3 / 4;
+        if (n > (H - HP - 16) * 3 / 4) same++;
+        else covered += g_lit[i] || g_lit[i + 1];
     }
-    return same >= GAPS / 2;
+    /* while the glow fades in or out, stay with what it was */
+    return same >= GAPS / 2 || (same && (had || same + covered == GAPS));
 }
 
 /* The bottom bar of a screen that is 4:3 above it. */
@@ -293,10 +342,10 @@ static void menu_bar(WORD *d, const WORD *s, int y)
     for (int x = 0; x < g_out; x++) d[x] = v[80];
     if (y > HB + 2) memcpy(d, s, 166 * 2);
     memcpy(d + 178, y >= HB + 2 ? s + 178 : g_idle[y - HB] + 178, (CLOCK + 5 - 178) * 2);
-    if (y >= HP - 4) /* the glow of a lit icon */
+    if (y >= HP - 7) /* the tip of the icon under the pointer */
         for (int i = 0; i <= GAPS; i++)
-            for (int x = k_lit[i][0]; g_lit[i] && x < k_lit[i][1]; x++)
-                if (chroma(s[x]) > 8) d[x + shift_after(i - 1)] = s[x];
+            for (int x = k_lit[i][0]; g_hot[i] && x < k_lit[i][1]; x++)
+                if (s[x] != g_base[y - HB][x]) d[x + shift_after(i - 1)] = s[x];
     /* the green buttons in the corner hang over it */
     for (int x = 650; x < UI_W; x++) {
         int a = s[x] >> 11, g = s[x] >> 6 & 31, b = s[x] & 31;
@@ -309,62 +358,80 @@ static void menu_bar(WORD *d, const WORD *s, int y)
     }
 }
 
-/* Fill the side areas of a 4:3 screen with a dimmed, blurred reflection. */
-#define Q 4
-#define BW (400 / Q + 2)
-#define BH (H / Q)
-static void side_fill(WORD *d, int dp, const WORD *s, int sp, int right)
+/* The areas next to a 4:3 screen: its own colours, blurred until no shapes are
+ * left, darker and paler, with a soft shadow along the screen. Drawn straight
+ * into the final picture, as 16-bit colour would show steps. */
+#define WX 32
+#define WY 24
+static int g_wash[WY][WX][3];
+static void wash_update(const WORD *s, int sp)
 {
-    static int a[BH][BW][3], t[BH][BW][3];
-    int half = right ? g_out - UI_W - g_extra / 2 : g_extra / 2;
-    int w = min(BW, half / Q + 2), rad = 8;
-    for (int y = 0; y < BH; y++)
-        for (int x = 0; x < w; x++) {
-            int sum[3] = { 0, 0, 0 };
-            for (int j = 0; j < Q; j++)
-                for (int i = 0; i < Q; i++) {
-                    int u = x * Q + i;
-                    WORD c = s[min(y * Q + j, g_bar ? HB - 5 : H) * sp + (right ? UI_W - 1 - u : u)];
-                    sum[0] += c >> 11; sum[1] += c >> 5 & 63; sum[2] += c & 31;
+    static int t[WY][WX][3];
+    int h = g_bar ? HB - 5 : H;
+    for (int y = 0; y < WY; y++)
+        for (int x = 0; x < WX; x++) {
+            int c[3] = { 0 };
+            for (int j = 2; j < 25; j += 5)
+                for (int i = 2; i < 25; i += 5) {
+                    WORD v = s[(y * 25 + j) * h / H * sp + x * 25 + i];
+                    c[0] += v >> 11; c[1] += v >> 6; c[2] += v & 31;
+                    c[1] -= v >> 11 << 5;
                 }
-            for (int k = 0; k < 3; k++) a[y][x][k] = sum[k] * 16;
+            for (int k = 0; k < 3; k++) g_wash[y][x][k] = c[k] * 255 * 256 / (31 * 25);
         }
-    for (int pass = 0; pass < 2; pass++) {
+#define AT(v, n) max(0, min((n) - 1, v))
+    for (int pass = 0; pass < 3; pass++) {
+        for (int y = 0; y < WY; y++)
+            for (int x = 0; x < WX; x++)
+                for (int k = 0; k < 3; k++) {
+                    int n = 0;
+                    for (int i = -2; i <= 2; i++) n += g_wash[y][AT(x + i, WX)][k];
+                    t[y][x][k] = n / 5;
+                }
+        for (int y = 0; y < WY; y++)
+            for (int x = 0; x < WX; x++)
+                for (int k = 0; k < 3; k++) {
+                    int n = 0;
+                    for (int i = -2; i <= 2; i++) n += t[AT(y + i, WY)][x][k];
+                    g_wash[y][x][k] = n / 5;
+                }
+    }
+#undef AT
+    for (int y = 0; y < WY; y++)
+        for (int x = 0; x < WX; x++) {
+            int *c = g_wash[y][x], grey = (c[0] + c[1] + c[2]) / 3;
+            for (int k = 0; k < 3; k++) c[k] = grey + (c[k] - grey) * 6 / 10;
+        }
+}
+
+/* One row of both areas; half is their width in output pixels. */
+static void wash_row(DWORD *d, int y, int half)
+{
+    static const int k_dither[4][4] = { {0,8,2,10}, {12,4,14,6}, {3,11,1,9}, {15,7,13,5} };
+    static int light[MAXW * OS], known;
+    int full = g_out * OS, v = max(0, min((WY - 1) * 256 - 1, (y * 2 + 1) * WY * 128 / (H * OS) - 128)), line[WX + 1][3];
+    if (known != half) {
+        known = half;
+        for (int i = 0; i < half; i++) { /* i = distance from the screen */
+            double q = (double)i / half, shadow = 1 - .65 * exp(-i / (14.0 * OS));
+            light[i] = (int)(256 * .44 * shadow * (1 - .45 * q * q));
+        }
+    }
+    for (int x = 0; x <= WX; x++)
         for (int k = 0; k < 3; k++) {
-            for (int y = 0; y < BH; y++) {
-                int n = 0;
-                for (int i = -rad; i <= rad; i++) n += a[y][max(0, min(w - 1, i))][k];
-                for (int x = 0; x < w; x++) {
-                    t[y][x][k] = n / (2 * rad + 1);
-                    n += a[y][min(w - 1, x + rad + 1)][k] - a[y][max(0, x - rad)][k];
-                }
-            }
-            for (int x = 0; x < w; x++) {
-                int n = 0;
-                for (int i = -rad; i <= rad; i++) n += t[max(0, min(BH - 1, i))][x][k];
-                for (int y = 0; y < BH; y++) {
-                    a[y][x][k] = n / (2 * rad + 1);
-                    n += t[min(BH - 1, y + rad + 1)][x][k] - t[max(0, y - rad)][x][k];
-                }
-            }
+            const int (*c)[WX][3] = (const int (*)[WX][3])g_wash + (v >> 8);
+            int u = min(x, WX - 1);
+            line[x][k] = (c[0][u][k] * (256 - (v & 255)) + c[1][u][k] * (v & 255)) >> 8;
         }
-    }
-    for (int y = 0; y < H; y++) {
-        int v = max(0, y * 2 - Q + 1), y0 = v / (2 * Q), fy = v % (2 * Q), y1 = min(BH - 1, y0 + 1);
-        WORD *row = d + y * dp + (right ? g_extra / 2 + UI_W : half - 1);
-        for (int x = 0; x < half; x++) {
-            int u = max(0, x * 2 - Q + 1), x0 = min(w - 1, u / (2 * Q)), fx = u % (2 * Q), x1 = min(w - 1, x0 + 1);
-            int dim = 190 - 110 * x / half, c[3]; /* of 256 */
-            /* ordered dither hides the 16 bit colour steps */
-            static const int k_dither[4][4] = { {0,8,2,10}, {12,4,14,6}, {3,11,1,9}, {15,7,13,5} };
-            for (int k = 0; k < 3; k++) {
-                int p = a[y0][x0][k] * (2 * Q - fx) + a[y0][x1][k] * fx;
-                int q = a[y1][x0][k] * (2 * Q - fx) + a[y1][x1][k] * fx;
-                c[k] = (((p * (2 * Q - fy) + q * fy) / (4 * Q * Q) * dim >> 8) + k_dither[y & 3][x & 3] * 16) >> 8;
-            }
-            row[right ? x : -x] = (WORD)(min(31, c[0]) << 11 | min(63, c[1]) << 5 | min(31, c[2]));
+    for (int side = 0; side < 2; side++)
+        for (int i = 0; i < half; i++) {
+            int x = side ? full - half + i : half - 1 - i;
+            int u = max(0, min(WX * 256 - 257, (x * 2 + 1) * WX * 128 / full - 128)), f = u & 255, c[3];
+            const int (*p)[3] = (const int (*)[3])line + (u >> 8);
+            for (int k = 0; k < 3; k++)
+                c[k] = (((p[0][k] * (256 - f) + p[1][k] * f) >> 8) * light[i] / 256 + k_dither[y & 3][x & 3] * 16) >> 8;
+            d[x] = min(255, c[0]) << 16 | min(255, c[1]) << 8 | min(255, c[2]);
         }
-    }
 }
 
 static const WORD *g_src;
@@ -402,13 +469,16 @@ static void compose(WORD *d, int dp, const WORD *s, int sp)
 {
     int half = g_extra / 2;
     if (!g_city) {
+        find_lit(s, sp);
         g_bar = has_bar(s, sp);
-        if (g_bar) find_lit(s, sp);
-        side_fill(d, dp, s, sp, 0);
-        side_fill(d, dp, s, sp, 1);
+        if (g_extra) wash_update(s, sp);
         for (int y = 0; y < H; y++, d += dp, s += sp)
             if (g_bar && y >= HB) menu_bar(d, s, y);
-            else memcpy(d + half, s, UI_W * 2);
+            else {
+                memset(d, 0, half * 2);
+                memcpy(d + half, s, UI_W * 2);
+                memset(d + half + UI_W, 0, (g_out - half - UI_W) * 2);
+            }
         return;
     }
     g_bar = FALSE;
@@ -456,7 +526,11 @@ static void assemble(int part, int parts)
     for (int y = H * OS * part / parts; y < H * OS * (part + 1) / parts; y++) {
         DWORD *d = g_dst + y * g_dst_pitch;
         const DWORD *u = layer_out(&g_lui, y);
-        if (!g_city || y < Y0 * OS || y >= (Y0 + VIEW_H) * OS) { memcpy(d, u, g_out * OS * 4); continue; }
+        if (!g_city || y < Y0 * OS || y >= (Y0 + VIEW_H) * OS) {
+            memcpy(d, u, g_out * OS * 4);
+            if (!g_city && g_extra && (!g_bar || y < HB * OS)) wash_row(d, y, half * OS);
+            continue;
+        }
         memcpy(d, u, X0 * OS * 4);
         memcpy(d + X0 * OS + w, u + X0 * OS + w, (g_out * OS - X0 * OS - w) * 4);
         int j = y - Y0 * OS;

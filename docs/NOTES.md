@@ -6,7 +6,7 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 ## Status
 - [x] Polish 1.02 and English builds: start, menus, widescreen city, 160-200 fps, borderless fullscreen with OpenGL, real mouse
 - [x] Bottom bar: icons spread over the full width; a copy of the unlit bar is widened and lit icons are drawn on top (`bottom_bar`, `lit_icons`)
-- [x] 4:3 screens: sides filled with a blurred reflection (`side_fill`)
+- [x] 4:3 screens: sides filled with the blurred, darkened colours of the whole screen (`wash_update`, `wash_row`), drawn in 32-bit colour
 - [x] Cursor, dragged item and tooltip are separate overlays; drawing mode 4 is disabled because it bypasses them
 - [x] Pointer confined to the game when it comes to the front (`confine_pointer`)
 - [x] Output at twice the interface resolution (`OS`); the city is scaled separately (`enlarge`)
@@ -24,6 +24,9 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Repainting (`hook_repaint`): the game leaves out its background where the city covers it; it now compares with the original place of the view (`g_view`), and the hole is cleaned before popups are drawn. Found by its bytes, no address table
 - [x] Bottom bar on menu screens (`has_bar`, `menu_bar`): recognised by the panel between the icons
 - [x] Videos are 12 fps in the files (also those of the Mission CD). `log=1` shows the frames per second and the longest wait; 12 fps measured full screen and in message boxes
+- Smooth videos (made-up frames between the 12 per second) were tried and dropped: they looked bad
+- [x] Icons under the pointer (`find_lit`, `g_base`, `one_icon`): the bar is remembered without the icon under the pointer, the difference is that icon. Test the bar by hovering over each icon on several screens, not only by clicking; `SetCursorPos` alone does not make them grow, relative mouse input does
+- [x] Mission CD compared with the Polish version: same video files, player code, frame times and speed in the city
 - [x] Dragging the city (`drag_message`): done by the mod, because the game resets the pointer after every mouse message and counts queued ones twice
 - [x] `SetCursorPos`: cnc-ddraw overwrites the import, so `hook_setcursor` checks it twice a second and puts ours back in front
 - [x] Settings panel on F10 (`panel.c`), drawn with GDI over the final picture
