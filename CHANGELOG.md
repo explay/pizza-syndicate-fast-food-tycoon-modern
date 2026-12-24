@@ -7,6 +7,7 @@
 - The areas next to 4:3 screens are calmer: a dark, soft wash of the colours of the screen instead of a mirrored picture
 - Fixed: on menu screens, the picture switched between 4:3 and the full-width bar while the pointer was over the icons (since 1.0.3)
 - Fixed: icons that grow under the pointer, and the glow of lit ones, were cut off at the edges
+- The bottom bar keeps its full width behind the news and the help
 - Fixed: the news page was cut off by the bottom bar
 - Fixed: stray letters below long texts that were scrolled
 

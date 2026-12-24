@@ -336,6 +336,104 @@ static void bottom_bar(WORD *d, const WORD *s, int y)
     if (have) lit_icons(d, s, idle, GAPS + 1, y);
 }
 
+/* --- windows over the bar --------------------------------------------------
+ * The news and the help hang down over the bottom bar. The wide bar is drawn
+ * without them, from what it was like before, and they are laid on top in the
+ * middle of the screen. */
+static const WORD *g_raw;   /* the interface with its text */
+static int g_raw_pitch;
+static WORD g_snap[H - HB][UI_W]; /* the bar before the window opened, with text */
+static BOOL g_snap_ok;
+static WORD g_book[H - HB][UI_W]; /* the window */
+static BYTE g_book_mask[H - HB][UI_W];
+static BOOL g_book_on;
+#define ON_BOOK(x, y) (g_book_on && (y) >= HB && (y) < H && (x) >= 0 && (x) < UI_W && g_book_mask[(y) - HB][x])
+static BOOL g_news_covered; /* also the line with the news */
+
+/* Does something cover the bar? Look at the left, where the money is. */
+static BOOL bar_covered(const WORD *s, int sp)
+{
+    int n = 0;
+    for (int y = HP + 3; y < HP + 23; y++)
+        for (int x = 60; x < 200; x++) n += s[y * sp + x] != g_idle[y - HB][x];
+    return n > 400;
+}
+
+static void keep_bar(const WORD *s, int sp)
+{
+    if (g_idle_menu < 0 || bar_covered(s, sp)) return;
+    /* the news at the left lights up under the pointer */
+    if (g_snap_ok && g_cur_x < CLOCK && g_cur_y >= HB - 10) return;
+    for (int i = 0; i <= GAPS; i++) if (g_hot[i]) return;
+    for (int y = HB; y < H; y++) memcpy(g_snap[y - HB], g_raw + y * g_raw_pitch, UI_W * 2);
+    g_snap_ok = TRUE;
+}
+
+/* Is there something else than before? Only shadows reach the line with the
+ * news, which changes and lights up by itself, or the help covers all of it. */
+static BOOL differs(int x, int y)
+{
+    WORD v = g_raw[y * g_raw_pitch + x];
+    return v != g_snap[y - HB][x] && (g_news_covered || x > 262 || y < 564 || light_of(v) < 4);
+}
+
+/* Take such a window off the bar. */
+static void lift_book(WORD *s, int sp)
+{
+    static DWORD opened;
+    int same = 0, all = 0;
+    BOOL was = g_book_on;
+    g_book_on = FALSE;
+    if (!g_extra || g_idle_menu < 0 || !g_snap_ok || !bar_covered(s, sp)) return;
+    /* the face at the left stays free; otherwise it is another screen */
+    for (int y = HP + 3; y < HP + 25; y++)
+        for (int x = 2; x < 50; x++, all++) same += g_raw[y * g_raw_pitch + x] == g_snap[y - HB][x];
+    if (same < all * 3 / 4) return;
+    g_book_on = TRUE;
+    if (!was) opened = GetTickCount();
+    BOOL fresh = GetTickCount() - opened < 500;
+    if (fresh) memset(g_book_mask, 0, sizeof g_book_mask);
+    int paper = 0;
+    for (int x = 150; x < 260; x++) {
+        WORD v = g_raw[568 * g_raw_pitch + x];
+        paper += v != g_snap[568 - HB][x] && (v >> 11) > 12 && (v & 31) > 12;
+    }
+    g_news_covered = paper > 80;
+    for (int x = 0; x < UI_W; x++) {
+        /* it hangs down from above; later only its buttons change, but the
+         * clock and the money go on */
+        if (!fresh && x < CLOCK + 5) continue;
+        int end = HB;
+        for (int y = HB; y < H && y < end + 7; y++)
+            if (differs(x, y)) end = y + 1;
+        for (int y = HB; y < end; y++) g_book_mask[y - HB][x] = 1;
+    }
+    /* and everything that is joined to it, such as its shadow */
+    static short todo[(H - HB) * UI_W][2];
+    int n = 0;
+    for (int y = HB; fresh && y < H; y++)
+        for (int x = 0; x < UI_W; x++)
+            if (g_book_mask[y - HB][x]) todo[n][0] = x, todo[n++][1] = y;
+    while (n) {
+        int cx = todo[--n][0], cy = todo[n][1];
+        for (int y = max(HB, cy - 2); y <= min(H - 1, cy + 2); y++)
+            for (int x = max(0, cx - 2); x <= min(UI_W - 1, cx + 2); x++)
+                if (!g_book_mask[y - HB][x] && differs(x, y)) {
+                    g_book_mask[y - HB][x] = 1;
+                    todo[n][0] = x, todo[n++][1] = y;
+                }
+    }
+    /* the black shadow on the black lantern looks like no change */
+    for (int x = 176; fresh && x < 216; x++)
+        for (int y = HB; y <= 538 - (x - 176) / 6; y++) g_book_mask[y - HB][x] = 1;
+    for (int y = HB; y < H; y++)
+        for (int x = 0; x < UI_W; x++)
+            if (g_book_mask[y - HB][x]) {
+                g_book[y - HB][x] = s[y * sp + x];
+                s[y * sp + x] = g_snap[y - HB][x];
+            }
+}
+
 /* Does this screen have the bottom bar? Look at the panel between the icons.
  * The icon of the screen and the one under the pointer are lit, and each covers
  * two of the six places. Needs find_lit. */
@@ -346,11 +444,6 @@ static BOOL has_bar(const WORD *s, int sp)
     BOOL had = g_bar && menu == last;
     last = menu;
     if (g_idle_menu < 0 || !g_extra) return FALSE;
-    /* a window that lies over the bar, like the news: it covers the money */
-    int over = 0;
-    for (int y = HP + 3; y < HP + 23; y++)
-        for (int x = 60; x < 200; x++) over += s[y * sp + x] != g_idle[y - HB][x];
-    if (over > 400) return FALSE;
     for (int i = 0; i < GAPS; i++) {
         int n = 0;
         for (int y = HP + 8; y < H - 8; y++) n += !memcmp(s + y * sp + k_gap[i] - 1, g_idle[y - HB] + k_gap[i] - 1, 4);
@@ -497,15 +590,27 @@ static void compose_city(int part, int parts)
     }
 }
 
-static void compose(WORD *d, int dp, const WORD *s, int sp)
+static void compose(WORD *d, int dp, WORD *s, int sp)
 {
     int half = g_extra / 2;
     if (!g_city) {
+        lift_book(s, sp);
         find_lit(s, sp);
         g_bar = has_bar(s, sp);
+        if (g_bar && !g_book_on) keep_bar(s, sp);
+        if (g_book_on && !g_bar) { /* put it back */
+            for (int y = HB; y < H; y++)
+                for (int x = 0; x < UI_W; x++)
+                    if (g_book_mask[y - HB][x]) s[y * sp + x] = g_book[y - HB][x];
+            g_book_on = FALSE;
+        }
         if (g_extra) wash_update(s, sp);
         for (int y = 0; y < H; y++, d += dp, s += sp)
-            if (g_bar && y >= HB) menu_bar(d, s, y);
+            if (g_bar && y >= HB) {
+                menu_bar(d, s, y);
+                for (int x = 0; g_book_on && x < UI_W; x++)
+                    if (g_book_mask[y - HB][x]) d[half + x] = g_book[y - HB][x];
+            }
             else {
                 memset(d, 0, half * 2);
                 memcpy(d + half, s, UI_W * 2);
@@ -513,8 +618,8 @@ static void compose(WORD *d, int dp, const WORD *s, int sp)
             }
         return;
     }
-    g_bar = FALSE;
-    if (!g_full) find_lit(s, sp);
+    g_bar = g_book_on = FALSE;
+    if (!g_full) { find_lit(s, sp); keep_bar(s, sp); }
     g_src = s;
     g_src_pitch = sp;
     run_parallel(compose_city);
@@ -764,7 +869,10 @@ static void dump(const void *s, int pitch, int w, int h, int bytes, const char *
 static BOOL place_text(int *x, int *y)
 {
     if (g_city && g_full && !SHOWN(*x, *y)) return FALSE;
-    ui_to_screen(x, *y);
+    BOOL news = g_book_on && !g_news_covered && *x < 262 && *y >= 560;
+    BOOL below = !g_city && g_bar && *y >= HB && (news || !ON_BOOK(*x, *y));
+    if (!news) ui_to_screen(x, *y);
+    if (below && ON_BOOK(*x - g_extra / 2 + 4, *y + 6)) return FALSE; /* hidden by the window */
     *x *= OS;
     *y *= OS;
     return TRUE;
@@ -811,6 +919,8 @@ static void present(BOOL swap)
         stage(2);
         for (int y = 0; y < H; y++) memcpy(g_plain[y], f + y * fp, UI_W * 2);
         text_lift(g_plain[0], UI_W, UI_W, H, FALSE);
+        g_raw = f;
+        g_raw_pitch = fp;
         compose(g_ui[0], MAXW, g_plain[0], UI_W);
         stage(3);
         enlarge(r, rp, f, fp);
@@ -973,6 +1083,7 @@ static HRESULT WINAPI h_ddcreate(GUID *g, IDirectDraw **out, IUnknown *u)
 static void ui_to_game(int *px, int y)
 {
     int x = *px, half = g_extra / 2;
+    if (!g_city && ON_BOOK(x - half, y)) { *px = x - half; return; }
     if (g_city && g_full) x = CORNER(x - g_extra, y) || PANEL(x - g_extra) ? x - g_extra : min(U1 - 1, x - half);
     else if (!g_city && ON_BAR(x, y) && y < HP) return;
     else if (!g_city && !ON_BAR(x, y)) x -= half;
@@ -1024,7 +1135,7 @@ static void ui_to_screen(int *px, int y)
 {
     int x = *px;
     if (g_city && g_full) x += CORNER(x, y) || PANEL(x) ? g_extra : g_extra / 2;
-    else if (!g_city && !ON_BAR(x, y)) x += g_extra / 2;
+    else if (!g_city && (!ON_BAR(x, y) || ON_BOOK(x, y))) x += g_extra / 2;
     else if (g_city && y < HT) x = x < CUT_TOP ? x : x + g_extra;
     else if (y >= HP) {
         int i = 0;

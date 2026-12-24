@@ -12,6 +12,7 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Output at twice the interface resolution (`OS`); the city is scaled separately (`enlarge`)
 - [x] Zoom 50-200% (`show_zoom`), limited by map size; pointer size (`compose_sprite`)
 - [x] Detail (`h_level`, `to_nominal`): the magnifiers are scales 1, 2, 4 (8 = overview) with their own graphics; the most detailed one that gives the same picture is used. The game must always find its own scale and view size (three copies) when it sets something, or cities open at the wrong place
+- [x] News and help over the wide bar (`lift_book`): what differs from the bar saved before they opened (`g_snap`) is laid on top, centred
 - [x] Mouse wheel on sliders (`wheel_slider`): objects of type 14; +0xf8/+0xfc/+0x100 minimum, maximum, value; +0x114/+0x118 track; +0x13c vertical. Moved by sending a press, a move and a release
 - [x] Polish build: all main menus, magnifiers, city switching and restaurant tabs open correctly at 100% zoom
 - [x] English build: zoom, magnifiers, full screen view
