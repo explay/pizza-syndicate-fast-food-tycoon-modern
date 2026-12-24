@@ -5,9 +5,9 @@
 - New: the mouse wheel scrolls lists and long texts, such as the news and the help
 - The city is sharp with every magnifier. The game's small, coarse graphics are only used where they are not enlarged
 - The areas next to 4:3 screens are calmer: a dark, soft wash of the colours of the screen instead of a mirrored picture
+- The bottom bar keeps its full width behind the news and the help
 - Fixed: on menu screens, the picture switched between 4:3 and the full-width bar while the pointer was over the icons (since 1.0.3)
 - Fixed: icons that grow under the pointer, and the glow of lit ones, were cut off at the edges
-- The bottom bar keeps its full width behind the news and the help
 - Fixed: the news page was cut off by the bottom bar
 - Fixed: stray letters below long texts that were scrolled
 
