@@ -75,18 +75,25 @@ static int g_hole = HB;     /* its bottom; popups may sit below */
  * moves into the corner. The game still draws parts of its hidden interface;
  * only the button and popups in the middle are used. A click on a house opens
  * a panel on the right, which leaves the rest of the screen to the city. */
-static enum { NORMAL, FULL, SIDE } g_full;
+static enum { NORMAL, FULL, SIDE, MISSION } g_full; /* MISSION: like SIDE, above the bottom bar */
 #define X0 (g_full ? 0 : HL)
 #define Y0 (g_full ? 0 : HT)
 #define VIEW_W (g_full == FULL ? g_out : g_full ? HR + g_extra : g_vw)
-#define VIEW_H (g_full ? H : VH)
+#define VIEW_H (g_full == MISSION ? HB : g_full ? H : VH)
 #define U0 (g_full ? 0 : HL)            /* interface columns above the view */
 #define U1 (g_full == FULL ? UI_W : HR)
 #define CORNER(x, y) (g_full == FULL && (x) >= CX && (y) >= CY)
 #define CX 700
 #define CY 530
-#define PANEL(x) (g_full == SIDE && (x) >= HR)
-#define SHOWN(x, y) (CORNER(x, y) || PANEL(x) || ((x) >= HL && (x) < HR && (y) >= HT && (y) < HB))
+#define PANEL(x) (g_full >= SIDE && (x) >= HR)
+#define LOW(y) (g_full == MISSION && (y) >= HB)
+#define CUT_LOW 745         /* where the bottom bar of a mission is widened */
+#define SHOWN(x, y) (CORNER(x, y) || PANEL(x) || LOW(y) || (g_full == MISSION ? (x) >= ML && (y) >= MT && (y) < MB : \
+    ((x) >= HL && (x) < HR && (y) >= HT && (y) < HB)))
+#define ML 15               /* the view of a mission inside its frame */
+#define MT 15
+#define MR 626
+#define MB 522
 static int g_tip_dx, g_tip_dy;
 static BOOL g_city, g_was_city;
 static BOOL g_bar;           /* a screen without the city, but with the bottom bar */
@@ -595,9 +602,10 @@ static void compose_city(int part, int parts)
     for (int y = H * part / parts; y < H * (part + 1) / parts; y++) {
         WORD *d = g_ui[y];
         const WORD *s = g_src + y * sp;
-        if (g_full) {
+        if (LOW(y)) bar(d, s, CUT_LOW, 16);
+        else if (g_full) {
             g_covered[y] = 0;
-            if (g_full == SIDE) memcpy(d + HR + g_extra, s + HR, (UI_W - HR) * 2);
+            if (g_full >= SIDE) memcpy(d + HR + g_extra, s + HR, (UI_W - HR) * 2);
             for (int x = 0; x < U1; x++) {
                 g_mask[y][x] = s[x] == KEY || !SHOWN(x, y) ? 0 : CORNER(x, y) ? RIGHT : MIDDLE;
                 if (g_mask[y][x]) g_covered[y] = 1;
@@ -1109,7 +1117,8 @@ static void ui_to_game(int *px, int y)
 {
     int x = *px, half = g_extra / 2;
     if (!g_city && ON_BOOK(x - half, y)) { *px = x - half; return; }
-    if (g_city && g_full) x = CORNER(x - g_extra, y) || PANEL(x - g_extra) ? x - g_extra : min(U1 - 1, x - half);
+    if (g_city && LOW(y)) x = x < CUT_LOW ? x : x < CUT_LOW + g_extra ? CUT_LOW : x - g_extra;
+    else if (g_city && g_full) x = CORNER(x - g_extra, y) || PANEL(x - g_extra) ? x - g_extra : min(U1 - 1, x - half);
     else if (!g_city && ON_BAR(x, y) && y < HP) return;
     else if (!g_city && !ON_BAR(x, y)) x -= half;
     if (g_full && g_city) x = max(0, min(UI_W - 1, x));
@@ -1135,7 +1144,7 @@ static BOOL on_city(int x, int y)
 {
     int u = x - g_extra / 2;
     if (g_city && g_full) {
-        if (PANEL(x - g_extra)) return FALSE;
+        if (PANEL(x - g_extra) || LOW(y)) return FALSE;
         if (CORNER(x - g_extra, y)) return !g_mask[y][x - g_extra];
         return !(u >= 0 && u < U1 && !CORNER(u, y) && g_mask[y][u]);
     }
@@ -1160,7 +1169,8 @@ static void to_game(int *px, int *py)
 static void ui_to_screen(int *px, int y)
 {
     int x = *px;
-    if (g_city && g_full) x += CORNER(x, y) || PANEL(x) ? g_extra : g_extra / 2;
+    if (g_city && LOW(y)) x += x < CUT_LOW ? 0 : g_extra;
+    else if (g_city && g_full) x += CORNER(x, y) || PANEL(x) ? g_extra : g_extra / 2;
     else if (!g_city && (!ON_BAR(x, y) || ON_BOOK(x, y))) x += g_extra / 2;
     else if (g_city && y < HT) x = x < CUT_TOP ? x : x + g_extra;
     else if (y >= HP) {
@@ -1452,6 +1462,7 @@ static void clear_hole(S *t, BOOL corner)
     if (!px) return;
     if (!g_full) fill(px, p, HL, HT, HR, g_hole);
     else if (g_full == SIDE) fill(px, p, 0, 0, HR, H);
+    else if (g_full == MISSION) fill(px, p, ML, MT, HR, MB);
     else {
         fill(px, p, 0, 0, UI_W, CY);
         fill(px, p, 0, CY, corner ? UI_W : CX, H);
@@ -1617,7 +1628,7 @@ static void show_zoom(BYTE *map, int zoom, int has, int use)
     rect[1] = HT;
     rect[2] = VX + view_w(zoom);
     rect[3] = HT + view_h(zoom);
-    memcpy((BYTE *)g_world + g_world_view, rect, 16);
+    if (g_full != MISSION) memcpy((BYTE *)g_world + g_world_view, rect, 16);
     memcpy(map + 0xcf7c, rect, 16);
     scroll_to(map, x, y);
     (*(BYTE **)(map + 0xcf78))[0x5b96] = 0; /* redraw everything, not just what moved */
@@ -1629,6 +1640,8 @@ static void show_zoom(BYTE *map, int zoom, int has, int use)
     mod_log("zoom %d%% at 1/%d for 1/%d, map %dx%d, scroll %d,%d", ZS * 25, use, g_scale, MAP(0x84) * MAP(0xcfa0),
             MAP(0x88) / 2 * MAP(0xcfa4), MAP(0x6c), MAP(0x70));
 }
+
+static BOOL g_opened;       /* a mission has just begun */
 
 static void zoom_and_scroll(void)
 {
@@ -1660,7 +1673,8 @@ static void zoom_and_scroll(void)
     int use = o_level ? 1 : meant, k;
     while (use < meant && (k_zoom[z] * use % meant || zoom_index(k_zoom[z] * use / meant) < 0)) use *= 2;
     k = zoom_index(k_zoom[z] * use / meant);
-    if (k != g_zoom || use != has) show_zoom(map, k, has, use);
+    if (k != g_zoom || use != has || g_opened) show_zoom(map, k, has, use);
+    g_opened = FALSE;
     g_ours = use != meant ? map : NULL;
 
     if (px || py) { /* the city moves exactly as far as the mouse */
@@ -1895,6 +1909,72 @@ static void hook_furniture(void)
     }
 }
 
+/* --- missions of the syndicate ---------------------------------------------
+ * They have a map and a view of their own. The game takes its place from one
+ * rectangle; with a size that is not used anywhere else, it tells us when a
+ * mission begins. Two pieces of code know the old place as numbers. */
+#define MARK 701
+static int g_mission;       /* the screen of the mission */
+
+static void call_to(BYTE *at, int size, const BYTE *code, int n)
+{
+    BYTE *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE), c[16];
+    memset(c, 0x90, sizeof c);
+    memcpy(t, code, n);
+    c[0] = 0xe8;
+    *(DWORD *)(c + 1) = (DWORD)t - (DWORD)at - 5;
+    patch_mem((DWORD)at, c, size);
+}
+
+static void hook_mission(void)
+{
+    static const int k_view[4] = { ML, MT, MR, MB };
+    static const BYTE k_hit[] = { 0x83, 0xee, 0x10, 0x83, 0xef, 0x10 };
+    static const BYTE k_aim[] = { 0x83, 0xc3, 0x57, 0x89, 0x5c, 0x24, 0x60, 0x83, 0xc5, 0x40 };
+    BYTE *base = (BYTE *)GetModuleHandleA(NULL), *view = NULL;
+    IMAGE_NT_HEADERS *nt = (void *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++)
+        for (DWORD k = 0; !view && k + 16 <= min(s[i].Misc.VirtualSize, s[i].SizeOfRawData); k += 4)
+            if (!memcmp(base + s[i].VirtualAddress + k, k_view, 16)) view = base + s[i].VirtualAddress + k;
+    BYTE *hit = find_code(k_hit, sizeof k_hit), *aim = find_code(k_aim, sizeof k_aim);
+    if (!view || !hit || !aim) { mod_log("missions not found"); return; }
+    int wide[4] = { VX, HT, VX + MARK, HT + MARK };
+    patch_mem((DWORD)view, wide, sizeof wide);
+    /* sub esi, x; sub edi, y; ret */
+    BYTE a[13] = { 0x81, 0xee, 0, 0, 0, 0, 0x81, 0xef, 0, 0, 0, 0, 0xc3 };
+    *(int *)(a + 2) = 0x10 - ML + VX;
+    *(int *)(a + 8) = 0x10 - MT + HT;
+    call_to(hit, sizeof k_hit, a, sizeof a);
+    /* add ebx, x; mov [esp + 60h], ebx (one deeper in here); add ebp, y; ret */
+    BYTE b[17] = { 0x81, 0xc3, 0, 0, 0, 0, 0x89, 0x5c, 0x24, 0x64, 0x81, 0xc5, 0, 0, 0, 0, 0xc3 };
+    *(int *)(b + 2) = 0x57 - ML + VX;
+    *(int *)(b + 12) = 0x40 - MT + HT;
+    call_to(aim, sizeof k_aim, b, sizeof b);
+}
+
+/* Has a mission begun or ended? */
+static void watch_mission(BOOL city, int menu)
+{
+    static int before;
+    static RECT view;
+    if (city && MENU(g_a->m_view + 8) == VX + MARK) {
+        to_nominal();
+        if (g_full != MISSION) before = g_full, view = g_view;
+        g_full = MISSION;
+        g_view = (RECT){ ML, MT, MR, MB };
+        g_mission = menu;
+        g_hole = HB;
+        g_rekey = 4;
+        g_window = FALSE;
+        g_opened = TRUE;
+    }
+    else if (g_full == MISSION && (!city || menu != g_mission)) {
+        g_full = before;
+        g_view = view;
+    }
+}
+
 /* cnc-ddraw replaces our hook with its own when it starts. Ours has to come
  * first: it turns the game's coordinates into those of the final picture. */
 static void hook_setcursor(void)
@@ -1913,6 +1993,7 @@ void video_frame(void)
     }
     BOOL c = city_active();
     int menu = c ? *(int *)(*(BYTE **)g_a->menu + g_a->m_id) : 0;
+    watch_mission(c, menu);
     /* a newly opened screen has just painted its background over the hole */
     if (!c) g_window = FALSE;
     if (c && (!g_was_city || g_rekey || menu != last_menu)) {
@@ -1954,6 +2035,7 @@ void video_init(void)
     hook_repaint();
     hook_level();
     hook_furniture();
+    hook_mission();
     hook_limit();
     o_sprite = (sprite_t)patch_call(g_a->tip_call[0], h_tip);
     patch_call(g_a->tip_call[1], h_tip);
