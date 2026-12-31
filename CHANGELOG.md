@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0
+
+- New: buttons for the game speed next to the clock, from 0.5x to 4x. Page Up and Page Down do the same, and a click on the number goes back to normal
+- New: missions of the syndicate in widescreen and with zoom
+- Fixed: furniture and floors could not be placed, which also stopped the tutorial
+- Fixed: the arrows of the tutorial were drawn in the wrong place, and the cook's speech bubble was cut off
+- Fixed: ingredients carried over a pizza were cut into pieces or disappeared
+- Fixed: turning the mouse wheel quickly in the help could make the game stop responding
+- Fixed: the name of the city above the clock was blurry
+
 ## 1.3.0
 
 - New: hints next to the pointer show the whole explanation at once, in a wider box, instead of slowly scrolling it through one line. "Full hints at the pointer" in the F10 settings switches it off

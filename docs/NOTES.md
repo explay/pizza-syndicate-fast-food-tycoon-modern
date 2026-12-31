@@ -33,6 +33,11 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Mission CD compared with the Polish version: same video files, player code, frame times and speed in the city
 - [x] Dragging the city (`drag_message`): done by the mod, because the game resets the pointer after every mouse message and counts queued ones twice
 - [x] `SetCursorPos`: cnc-ddraw overwrites the import, so `hook_setcursor` checks it twice a second and puts ours back in front
+- [x] Game speed (`find_naps`): one thread moves the clock on every 3125 ms, another runs the restaurants ten times a second; their Sleep calls are scaled. Missions have a clock of their own and are left alone. Buttons: `speed_draw`, `speed_message`
+- [x] Missions (`g_full == MISSION`, `hook_mission`): the game takes their view from one static rectangle (15,15,626,522); a size used nowhere else marks them. Two pieces of code contain the old position as numbers
+- [x] Carried items hang by their top left corner and can be about 400 pixels wide (`ITEM`). Above a pizza the game hides the pointer (+0x18a74) but not the item
+- [x] City name above the clock (`find_label`): drawn on its own surface, then copied to the bar
+- [x] Mouse wheel messages that are waiting are added up, because the help needs long to draw one step
 - [x] Settings panel on F10 (`panel.c`), drawn with GDI over the final picture
 
 ## cnc-ddraw settings that matter
