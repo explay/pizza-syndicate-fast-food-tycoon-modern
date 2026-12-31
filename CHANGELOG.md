@@ -7,7 +7,8 @@
 - Fixed: furniture and floors could not be placed, which also stopped the tutorial
 - Fixed: the arrows of the tutorial were drawn in the wrong place, and the cook's speech bubble was cut off
 - Fixed: ingredients carried over a pizza were cut into pieces or disappeared
-- Fixed: turning the mouse wheel quickly in the help could make the game stop responding
+- Fixed: a crash that could happen at any time, such as in the help or in missions. The original game sometimes stops a sound that it has already unloaded
+- Fixed: turning the mouse wheel quickly in the help got stuck, or clicked on the city behind it
 - Fixed: the name of the city above the clock was blurry
 
 ## 1.3.0

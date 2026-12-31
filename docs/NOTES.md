@@ -37,7 +37,8 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Missions (`g_full == MISSION`, `hook_mission`): the game takes their view from one static rectangle (15,15,626,522); a size used nowhere else marks them. Two pieces of code contain the old position as numbers
 - [x] Carried items hang by their top left corner and can be about 400 pixels wide (`ITEM`). Above a pizza the game hides the pointer (+0x18a74) but not the item
 - [x] City name above the clock (`find_label`): drawn on its own surface, then copied to the bar
-- [x] Mouse wheel messages that are waiting are added up, because the help needs long to draw one step
+- [x] Mouse wheel: a slider is switched off (flag 1 at +0x24) until the game has finished a move; notches are kept until then (`slider_busy`)
+- [x] Sounds (`hook_sounds`): play, stop and volume do not check whether a sound is loaded (52 bytes each: 8 buffers, size, 0 = unloaded). Crash address 0x48615a in `except.txt`, or damaged memory later on
 - [x] Settings panel on F10 (`panel.c`), drawn with GDI over the final picture
 
 ## cnc-ddraw settings that matter

@@ -1358,14 +1358,32 @@ static void find_slider(BYTE *o, int dx, int dy, int depth, int mx, int my, slid
     }
 }
 
+/* A slider is switched off until the game has finished with the last move.
+ * What the wheel does until then is kept for the next one. */
+#define SCROLL_TIMER 0x5a01
+static int g_notches, g_slid_from;
+static BOOL slider_busy(int y)
+{
+    DWORD t = GetTickCount() - g_sliding;
+    return g_sliding && (t < 40 || (t < 250 && y == g_slid_from));
+}
+
+/* n: notches, added to those that wait. FALSE if there is no slider. */
 static BOOL wheel_slider(HWND w, int n)
 {
-    if (!g_a || !*(BYTE **)g_a->menu || g_cur_x >= UI_W) return FALSE;
+    if (!g_a || !*(BYTE **)g_a->menu || g_cur_x >= UI_W) { g_notches = 0; return FALSE; }
     int score = 1 << 30;
     slider_t s;
     BYTE *top[3] = { (BYTE *)MENU(0x1d1b8), (BYTE *)MENU(0x1d1b4), (BYTE *)MENU(g_a->m_id - 0x20) };
     for (int i = 0; i < 3 && score == 1 << 30; i++)
         if (top[i] && top[i][0x24] & 1) find_slider(*(BYTE **)(top[i] + 0x10), 0, 0, 0, g_cur_x, g_cur_y, &s, &score);
+    n = g_notches += n;
+    if (score == 1 << 30 ? g_sliding && GetTickCount() - g_sliding < 1000 : slider_busy(s.y)) {
+        SetTimer(w, SCROLL_TIMER, 15, NULL);
+        return TRUE;
+    }
+    g_notches = 0;
+    KillTimer(w, SCROLL_TIMER);
     if (score == 1 << 30) return FALSE;
     int len = s.y1 - s.y0, to;
     if (s.lines >= 2) { /* whole lines, up to three */
@@ -1374,6 +1392,7 @@ static BOOL wheel_slider(HWND w, int n)
     } else to = max(s.y0, min(s.y1, s.y - n * len / 10));
     if (to == s.y) return TRUE;
     g_sliding = GetTickCount();
+    g_slid_from = s.y;
     o_wndproc(w, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(s.x, s.y));
     o_wndproc(w, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(s.x, to));
     o_wndproc(w, WM_LBUTTONUP, 0, MAKELPARAM(s.x, to));
@@ -1420,11 +1439,8 @@ static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 
     }
     if (m == WM_MOUSEWHEEL) {
-        int n = (short)HIWORD(wp) > 0 ? 1 : -1;
-        /* one big step for all that is waiting: the game may need long to draw one */
-        MSG q;
-        while (PeekMessageA(&q, w, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_REMOVE)) n += (short)HIWORD(q.wParam) > 0 ? 1 : -1;
-        if (!n) return 0;
+        int n = (short)HIWORD(wp) / WHEEL_DELTA; /* more than 1 when turned quickly */
+        if (!n) n = (short)HIWORD(wp) > 0 ? 1 : -1;
         if (wp & MK_CONTROL) {
             video_set_cursor(g_cursor_pct + n * 10);
             cfg_save("cursor_size", g_cursor_pct);
@@ -1433,6 +1449,7 @@ static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         else if (wp & (MK_LBUTTON | MK_RBUTTON) || !wheel_slider(w, n)) InterlockedExchangeAdd(&g_wheel, n);
         return 0;
     }
+    if (m == WM_TIMER && wp == SCROLL_TIMER) { wheel_slider(w, 0); return 0; }
     if (m == WM_KEYDOWN && (wp == VK_ADD || wp == VK_SUBTRACT))
         InterlockedExchangeAdd(&g_wheel, wp == VK_ADD ? 1 : -1);
     /* the game goes to sleep if the mode is not the one it asked for */

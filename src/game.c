@@ -114,6 +114,54 @@ static DWORD g_naps[3];     /* where they return to from Sleep */
 void game_set_speed(int pct) { g_speed = max(10, min(1000, pct)); apply_speed(); }
 int game_speed(void) { return g_naps[0] ? g_speed : 0; }
 
+/* --- sounds ----------------------------------------------------------------
+ * The game keeps the numbers of sounds it has unloaded, or never loaded, and
+ * stops them later. It would then use freed buffers, which damages its memory. */
+typedef void *(THISCALL *play_t)(BYTE *o, int n, int pitch, int volume, int loop);
+typedef void *(THISCALL *stop_t)(BYTE *o, int sound);
+typedef void *(THISCALL *volume_t)(BYTE *o, int sound, int volume);
+static play_t o_play;
+static stop_t o_stop;
+static volume_t o_volume;
+
+/* Are these voices of sound n there? */
+static BOOL voices(BYTE *o, int n, int from, int to)
+{
+    if (n < 0 || n >= *(int *)(o + 4) || !*(BYTE **)o) return FALSE;
+    void ***v = (void ***)(*(BYTE **)o + n * 52); /* 8 buffers, then the size, 0 = not loaded */
+    if (!v[8]) return FALSE;
+    for (int i = from; i <= to; i++)
+        if (IsBadReadPtr(v[i], 4) || IsBadReadPtr(v[0], 4) || *v[i] != *v[0]) return FALSE;
+    return TRUE;
+}
+
+static void *THISCALL h_play(BYTE *o, int n, int pitch, int volume, int loop)
+{
+    return *(int *)(o + 0x28) || voices(o, n, 0, 7) ? o_play(o, n, pitch, volume, loop) : NULL;
+}
+
+static void *THISCALL h_stop(BYTE *o, int s)
+{
+    return *(int *)(o + 0x28) || s == -1 || ((s & 15) < 8 && voices(o, s >> 4, s & 15, s & 15)) ? o_stop(o, s) : NULL;
+}
+
+static void *THISCALL h_volume(BYTE *o, int s, int volume)
+{
+    return *(int *)(o + 0x28) || s == -1 || ((s & 15) < 8 && voices(o, s >> 4, s & 15, s & 15)) ? o_volume(o, s, volume) : NULL;
+}
+
+static void hook_sounds(void)
+{
+    static const BYTE k_play[] = { 0x83, 0xec, 0x08, 0x53, 0x8b, 0xd9, 0x55, 0x56, 0x8b, 0x43, 0x28, 0x57, 0x85, 0xc0, 0x74, 0x0c };
+    static const BYTE k_stop[] = { 0x51, 0x56, 0x57, 0x8b, 0xf9, 0x8b, 0x47, 0x28, 0x85, 0xc0, 0x75, 0x55, 0x8b, 0x4c, 0x24, 0x10 };
+    static const BYTE k_volume[] = { 0x53, 0x8b, 0xd9, 0x57, 0x8b, 0x43, 0x28, 0x85, 0xc0, 0x75, 0x68, 0x8b, 0x7c, 0x24, 0x0c };
+    BYTE *p = find_code(k_play, sizeof k_play), *s = find_code(k_stop, sizeof k_stop), *v = find_code(k_volume, sizeof k_volume);
+    if (!p || !s || !v) { mod_log("sound functions not found"); return; }
+    o_play = (play_t)detour((DWORD)p, 6, h_play);
+    o_stop = (stop_t)detour((DWORD)s, 5, h_stop);
+    o_volume = (volume_t)detour((DWORD)v, 7, h_volume);
+}
+
 static void find_naps(void)
 {
     static const BYTE k_clock[] = { 0x83, 0xff, 0x32, 0x7e, 0x0d, 0x6a, 0x32, 0xff, 0x15 };
@@ -246,6 +294,7 @@ void game_init(void)
     g_traffic = cfg_int("traffic_hz", 32);
     game_set_speed(cfg_int("game_speed", 100));
     find_naps();
+    hook_sounds();
     o_iso_tick = (void *)patch_call(g_a->tick[0], h_iso_tick);
     patch_call(g_a->tick[1], h_iso_tick);
     patch_call(g_a->tick[2], h_iso_tick);
