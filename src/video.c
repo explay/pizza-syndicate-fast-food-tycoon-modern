@@ -95,7 +95,9 @@ static int g_out_x, g_out_y; /* and in the final picture */
 static BOOL g_pass;          /* the game has drawn cursor or tooltip, not shown yet */
 static BOOL g_cur_on, g_item_on; /* ... and which of them */
 static CRITICAL_SECTION g_cs;
-static BYTE g_mask[H][UI_W]; /* interface pixels lying on top of the view */
+static BYTE g_mask[H][UI_W]; /* interface pixels lying on top of the view, and where they are shown */
+enum { MIDDLE = 1, LEFT, RIGHT };
+#define SHIFT(m) ((m) == LEFT ? 0 : (m) == RIGHT ? g_extra : g_extra / 2)
 static BYTE g_covered[H];    /* does the row have any? */
 static WORD g_ui[H][MAXW];   /* the picture without the city */
 
@@ -562,9 +564,34 @@ static void wash_row(DWORD *d, int y, int half)
 static const WORD *g_src;
 static int g_src_pitch;
 
+/* Popups are shown in the middle of the city. But the arrows of the tutorial
+ * reach over from the panels next to it, and the cook on the left talks in a
+ * bubble that is as wide as the original view: they stay where they belong. */
+static void anchor_from(int x0, int side)
+{
+    static short todo[VH * (HR - HL)][2];
+    int n = 0, count = 0, blue = 0, l = x0, r = x0;
+    for (int y = HT; y < HB - 1; y++) /* the last row can belong to the bar */
+        if (g_mask[y][x0] == MIDDLE) g_mask[y][x0] = side, todo[n][0] = x0, todo[n++][1] = y;
+    while (count < n) {
+        int x = todo[count][0], y = todo[count++][1];
+        WORD c = g_src[y * g_src_pitch + x];
+        blue += (c & 31) > (c >> 11) + 5;
+        l = min(l, x); r = max(r, x);
+        for (int i = 0; i < 4; i++) {
+            int u = x + (i == 0) - (i == 1), v = y + (i == 2) - (i == 3);
+            if (u < HL || u >= HR || v < HT || v >= HB - 1 || g_mask[v][u] != MIDDLE) continue;
+            g_mask[v][u] = side;
+            todo[n][0] = u, todo[n++][1] = v;
+        }
+    }
+    if (r - l < 100 || (side == LEFT && blue > n / 2 && n > 20000)) return;
+    while (n--) g_mask[todo[n][1]][todo[n][0]] = MIDDLE;
+}
+
 static void compose_city(int part, int parts)
 {
-    int half = g_extra / 2, sp = g_src_pitch;
+    int sp = g_src_pitch;
     for (int y = H * part / parts; y < H * (part + 1) / parts; y++) {
         WORD *d = g_ui[y];
         const WORD *s = g_src + y * sp;
@@ -572,8 +599,8 @@ static void compose_city(int part, int parts)
             g_covered[y] = 0;
             if (g_full == SIDE) memcpy(d + HR + g_extra, s + HR, (UI_W - HR) * 2);
             for (int x = 0; x < U1; x++) {
-                g_mask[y][x] = s[x] != KEY && SHOWN(x, y);
-                if (g_mask[y][x]) d[x + (CORNER(x, y) ? g_extra : half)] = s[x], g_covered[y] = 1;
+                g_mask[y][x] = s[x] == KEY || !SHOWN(x, y) ? 0 : CORNER(x, y) ? RIGHT : MIDDLE;
+                if (g_mask[y][x]) g_covered[y] = 1;
             }
         }
         else if (y < HT) bar(d, s, CUT_TOP, 40);
@@ -583,8 +610,8 @@ static void compose_city(int part, int parts)
             g_covered[y] = 0;
             memcpy(d + HR + g_extra, s + HR, (UI_W - HR) * 2);
             for (int x = HL; x < HR; x++) {
-                g_mask[y][x] = s[x] != KEY;
-                if (s[x] != KEY) d[x + half] = s[x], g_covered[y] = 1;
+                g_mask[y][x] = s[x] != KEY ? MIDDLE : 0;
+                if (s[x] != KEY) g_covered[y] = 1;
             }
         }
     }
@@ -623,6 +650,7 @@ static void compose(WORD *d, int dp, WORD *s, int sp)
     g_src = s;
     g_src_pitch = sp;
     run_parallel(compose_city);
+    if (!g_full && g_extra) { anchor_from(HL, LEFT); anchor_from(HR - 1, RIGHT); }
 }
 
 /* Average of two pixels. */
@@ -692,7 +720,7 @@ static void assemble(int part, int parts)
         if (g_covered[y / OS])
             for (int x = U0; x < U1; x++)
                 if (g_mask[y / OS][x]) {
-                    int to = (x + (CORNER(x, y / OS) ? g_extra : half)) * 2;
+                    int to = (x + SHIFT(g_mask[y / OS][x])) * 2;
                     d[to] = u[to]; d[to + 1] = u[to + 1];
                 }
     }
@@ -732,7 +760,6 @@ static void stage_log(void)
 /* The interface, enlarged, with the city in the hole. */
 static void enlarge(DWORD *d, int dp, const WORD *s, int sp)
 {
-    int half = g_extra / 2;
     if (g_city) /* leave only popups in the hole, the rest is old */
         for (int y = Y0; y < Y0 + VIEW_H; y++) {
             static WORD row[MAXW];
@@ -740,10 +767,7 @@ static void enlarge(DWORD *d, int dp, const WORD *s, int sp)
             if (g_covered[y]) {
                 memset(row, 0, sizeof row);
                 for (int x = U0; x < U1; x++)
-                    if (g_mask[y][x]) {
-                        int to = x + (CORNER(x, y) ? g_extra : half);
-                        row[to] = u[to];
-                    }
+                    if (g_mask[y][x]) row[x + SHIFT(g_mask[y][x])] = g_src[y * g_src_pitch + x];
                 memcpy(u + X0, row + X0, VIEW_W * 2);
             } else memset(u + X0, 0, VIEW_W * 2);
         }
@@ -1102,7 +1126,7 @@ static void ui_to_game(int *px, int y)
         }
         x = x - to + from;
     } else if (x >= HR + g_extra) x -= g_extra;
-    else if (x >= HL) x -= half;
+    else if (x >= HL) x = x < HR && g_mask[y][x] == LEFT ? x : x - half;
     *px = x;
 }
 
@@ -1116,7 +1140,8 @@ static BOOL on_city(int x, int y)
         return !(u >= 0 && u < U1 && !CORNER(u, y) && g_mask[y][u]);
     }
     if (!g_city || y < HT || y >= HB || x < HL || x >= HR + g_extra) return FALSE;
-    return !(u >= HL && u < HR && g_mask[y][u]);
+    if (x < HR && g_mask[y][x] == LEFT) return FALSE;
+    return !(u >= HL && u < HR && g_mask[y][u] == MIDDLE);
 }
 
 static void to_game(int *px, int *py)
@@ -1144,7 +1169,7 @@ static void ui_to_screen(int *px, int y)
         x += shift_after(i - 1);
     } else if (y >= HB) x = x < CUT_RIM ? x : x + g_extra;
     else if (x >= HR) x += g_extra;
-    else if (x >= HL) x += g_extra / 2;
+    else if (x >= HL) x += SHIFT(y >= HT ? g_mask[y][x] : MIDDLE);
     *px = x;
 }
 
@@ -1363,6 +1388,7 @@ static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         g_cur_x = x;
         g_cur_y = y;
         lp = MAKELPARAM(x, y);
+
     }
     if (m == WM_MOUSEWHEEL) {
         int n = (short)HIWORD(wp) > 0 ? 1 : -1;
@@ -1449,6 +1475,7 @@ static int view_h(int zoom) { return (VIEW_H * OS * 2 + k_zoom[zoom] - 1) / k_zo
 void *detour(DWORD at, int n, void *repl);
 static void *g_world;       /* owner of the relocated view */
 static RECT g_view;         /* where the game believes the view to be */
+static BOOL g_window;       /* a window was drawn over the city since it opened */
 
 static void to_nominal(void);
 
@@ -1466,6 +1493,7 @@ static void relocate(const char *who, void *w, int *l, int *t, int *r, int *b)
         /* the game now repaints its background panel over the hole */
         g_hole = full ? H : max(HT, min(HB, *b));
         g_rekey = 4;
+        g_window = FALSE;
         if (full) key_hole(TRUE);
         *l = VX;
         *t = HT;
@@ -1737,14 +1765,14 @@ static void THISCALL h_cursor(void *s, void *surface, int x, int y)
  * the city was meant to be for that. Popups are then drawn on a clean hole. */
 static void (THISCALL *o_clip)(void *surface, int l, int t, int r, int b);
 static void (THISCALL *o_draw)(BYTE *o, int x, int y);
-static RECT g_dirty;
+static RECT g_dirty, g_popup; /* what is being repainted; popups drawn so far */
 
-static void clean_hole(void)
+static void clean_hole(const RECT *part)
 {
     RECT c;
     int p;
     WORD *px;
-    if (!city_active() || !IntersectRect(&c, &g_view, &g_dirty)) return;
+    if (!city_active() || !IntersectRect(&c, &g_view, &g_dirty) || (part && !IntersectRect(&c, &c, part))) return;
     if (!g_back || !(px = lock(g_back, &p))) return;
     fill(px, p, c.left, c.top, min(UI_W, c.right), min(H, c.bottom));
     o_unlock(g_back, NULL);
@@ -1753,16 +1781,28 @@ static void clean_hole(void)
 static void THISCALL h_clip(void *surface, int l, int t, int r, int b)
 {
     g_dirty = (RECT){ l, t, r, b };
-    clean_hole();
+    SetRectEmpty(&g_popup);
+    clean_hole(NULL);
     o_clip(surface, l, t, r, b);
 }
 
 static void THISCALL h_draw(BYTE *o, int x, int y)
 {
     POINT at = { x, y };
+    int type = *(int *)(o + 0x14);
+    BYTE *pic = *(BYTE **)(o + 0x38);
     o_draw(o, x, y);
-    /* the background, or an icon next to the city that reaches into it */
-    if (*(int *)(o + 0x14) == 2 || (g_full == NORMAL && !PtInRect(&g_view, at) && city_active() && !modal())) clean_hole();
+    if (type == 2) { clean_hole(NULL); return; } /* the background */
+    if (type == 17 || g_full != NORMAL || !city_active() || modal()) return; /* 17: arrows of the tutorial */
+    /* an icon next to the city that reaches into it, unless a popup is there */
+    RECT r = { x, y, x, y }, both;
+    if (pic && type != 10) r.right += *(short *)(pic + 6), r.bottom += *(short *)(pic + 8);
+    if (PtInRect(&g_view, at)) {
+        UnionRect(&g_popup, &g_popup, &r);
+        if (r.right - r.left >= 200) g_window = TRUE;
+    }
+    else if (IsRectEmpty(&g_popup)) clean_hole(NULL);
+    else if (!IntersectRect(&both, &g_popup, &r)) clean_hole(&r);
 }
 
 /* The function is the same in all known builds, so it is found by its bytes. */
@@ -1800,6 +1840,61 @@ void *detour(DWORD at, int n, void *repl)
     return t;
 }
 
+/* Find code that is the same in all known builds. */
+BYTE *find_code(const void *what, int n)
+{
+    BYTE *base = (BYTE *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (void *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    BYTE *p = base + nt->OptionalHeader.BaseOfCode, *end = p + nt->OptionalHeader.SizeOfCode - n;
+    for (; p < end; p++) if (*p == *(const BYTE *)what && !memcmp(p, what, n)) return p;
+    return NULL;
+}
+
+/* The game limits the pointer to 800x600 when it moves, so over the relocated
+ * view everything seemed to happen at its edge. */
+static void hook_limit(void)
+{
+    BYTE find[22] = { 0x8b, 0x97, 0, 0, 0, 0, 0x3b, 0xca, 0x7e, 0x06, 0x89, 0x54, 0x24, 0x34, 0x8b, 0xca, 0x8b, 0x97 };
+    BYTE load[6] = { 0xba, 0, 0, 0, 0, 0x90 }; /* mov edx, imm32; nop */
+    int w = g_a->m_id - 8, h = g_a->m_id - 4;
+    memcpy(find + 2, &w, 4);
+    memcpy(find + 18, &h, 4);
+    BYTE *p = find_code(find, sizeof find);
+    if (!p) { mod_log("pointer limit not found"); return; }
+    memcpy(load + 1, &g_gw, 4);
+    patch_mem((DWORD)p, load, sizeof load);
+    memcpy(load + 1, &g_gh, 4);
+    patch_mem((DWORD)p + 16, load, sizeof load);
+}
+
+/* Placing furniture: the place of the original view is written into the code as
+ * numbers. The game checks whether the pointer is inside, and takes 100 and 40
+ * off its position, which is 14 more than the left edge of the view. */
+static void hook_furniture(void)
+{
+    static const BYTE k_inside[] = { 0x8b, 0x01, 0x83, 0xf8, 0x56, 0x7e, 0x1b, 0x3d, 0x72, 0x02, 0, 0, 0x7d, 0x14 };
+    static const BYTE k_off[3][6] = { { 0x83, 0xc3, 0x9c, 0x83, 0xc7, 0xd8 }, { 0x83, 0xc2, 0x9c, 0x83, 0xc1, 0xd8 },
+                                      { 0x83, 0xc1, 0x9c, 0x83, 0xc0, 0xd8 } };
+    BYTE *in = find_code(k_inside, sizeof k_inside), *at[3];
+    for (int i = 0; i < 3; i++) at[i] = find_code(k_off[i], 6);
+    if (!in || !at[0] || !at[1] || !at[2]) { mod_log("furniture code not found"); return; }
+    /* mov ecx, [g_cur_x]; cmp ecx, UI_W; setge al; jmp to the end of the check */
+    BYTE c[17] = { 0x8b, 0x0d, 0, 0, 0, 0, 0x81, 0xf9, 0, 0, 0, 0, 0x0f, 0x9d, 0xc0, 0xeb, 0x24 - 17 };
+    *(DWORD *)(c + 2) = (DWORD)&g_cur_x;
+    *(DWORD *)(c + 8) = UI_W;
+    patch_mem((DWORD)in, c, sizeof c);
+    BYTE *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    for (int i = 0; i < 3; i++, t += 16) { /* the same two additions with a larger number */
+        BYTE call[6] = { 0xe8, 0, 0, 0, 0, 0x90 };
+        t[0] = 0x81; t[1] = k_off[i][1];
+        *(int *)(t + 2) = -100 - (VX - HL - 1);
+        memcpy(t + 6, k_off[i] + 3, 3);
+        t[9] = 0xc3;
+        *(DWORD *)(call + 1) = (DWORD)t - (DWORD)at[i] - 5;
+        patch_mem((DWORD)at[i], call, sizeof call);
+    }
+}
+
 /* cnc-ddraw replaces our hook with its own when it starts. Ours has to come
  * first: it turns the game's coordinates into those of the final picture. */
 static void hook_setcursor(void)
@@ -1819,8 +1914,9 @@ void video_frame(void)
     BOOL c = city_active();
     int menu = c ? *(int *)(*(BYTE **)g_a->menu + g_a->m_id) : 0;
     /* a newly opened screen has just painted its background over the hole */
+    if (!c) g_window = FALSE;
     if (c && (!g_was_city || g_rekey || menu != last_menu)) {
-        key_hole(FALSE);
+        if (!g_window) key_hole(FALSE);
         if (g_rekey) g_rekey--;
     }
     last_menu = menu;
@@ -1857,6 +1953,8 @@ void video_init(void)
     o_view2 = detour(g_a->set_view2, 7, h_view2);
     hook_repaint();
     hook_level();
+    hook_furniture();
+    hook_limit();
     o_sprite = (sprite_t)patch_call(g_a->tip_call[0], h_tip);
     patch_call(g_a->tip_call[1], h_tip);
     patch_call(g_a->item_call, h_item);
