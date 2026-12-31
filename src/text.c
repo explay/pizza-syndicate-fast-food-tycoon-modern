@@ -54,6 +54,8 @@ typedef struct {
     BOOL tip;               /* drawn on a surface of its own, which is where tooltips are made */
     BOOL lifted;
     BOOL cut_r, cut_b;      /* cut off at the right or at the bottom */
+    int tries;              /* how often it was looked for on the clock */
+    BOOL label;             /* found there */
     WORD px[];              /* w * h pixels before, then after drawing */
 } rec_t;
 static rec_t *g_rec[MAXREC];
@@ -390,6 +392,25 @@ static BOOL intact(const rec_t *r, const WORD *s, int pitch)
     return TRUE;
 }
 
+/* The name of the city above the clock is made on a surface of its own and then
+ * copied to the bar. Find out where a letter went. */
+static void find_label(rec_t *r, const WORD *s, int pitch, int w, int h)
+{
+    int x0 = r->x, y0 = r->y;
+    r->tries++;
+    for (r->y = 512; r->y + r->h <= min(h, 550); r->y++)
+        for (r->x = 260; r->x + r->w <= min(w, 356); r->x++)
+            if (intact(r, s, pitch)) {
+                r->ox += r->x - x0;
+                r->oy += r->y - y0;
+                r->tip = FALSE;
+                r->label = TRUE;
+                return;
+            }
+    r->x = x0;
+    r->y = y0;
+}
+
 /* Take the letters off s, which is a copy of the interface or of a tooltip, w
  * columns and h rows. */
 void text_lift(WORD *s, int pitch, int w, int h, BOOL tip)
@@ -399,11 +420,12 @@ void text_lift(WORD *s, int pitch, int w, int h, BOOL tip)
     /* backwards, because letters overlap: what the last one covers comes first */
     for (int i = g_nrec - 1; i >= 0; i--) {
         rec_t *r = g_rec[i];
+        if (r->tip && !tip && r->tries < 1000) find_label(r, s, pitch, w, h);
         if (r->tip != tip) continue;
         r->lifted = g_on && r->x + r->w <= w && r->y + r->h <= h && intact(r, s, pitch);
         if (!r->lifted) {
             /* it may be on the other surface and come back with the next flip */
-            if (++r->misses > 8) drop(i);
+            if (++r->misses > (r->label ? 20000 : 8)) drop(i); /* a label is only copied again */
             continue;
         }
         r->misses = 0;

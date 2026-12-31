@@ -29,6 +29,8 @@ static row_t g_rows[] = {
     { "Full hints at the pointer", "full_hints", 1, 2, { 0, 1 }, "On", "Off", hint_set, 0, NULL },
     { "Arrow key scrolling", "scroll_speed", 700, 6, { 0, 350, 700, 1050, 1400, 2100 },
       "%d", "Off", video_set_scroll, 0, NULL },
+    { "Game speed (Page Up / Down)", "game_speed", 100, 7, { 50, 75, 100, 150, 200, 300, 400 },
+      "%d%%", NULL, game_set_speed, 0, NULL },
     { "Traffic speed", "traffic_hz", 32, 7, { 16, 24, 28, 32, 36, 40, 48 },
       "%d / s", NULL, game_set_traffic, 0,
       "%d / s (~original)" },
@@ -226,4 +228,96 @@ void panel_draw(DWORD *d, int pitch, int w, int h)
     if (g_dirty) { g_dirty = FALSE; render(); }
     for (int y = 0; y < PH; y++)
         memcpy(d + (g_py + y) * pitch + g_px, g_bits + y * PW, PW * 4);
+}
+
+/* --- buttons for the game speed --------------------------------------------
+ * [<] 1x [>] next to the clock; a click on the number is normal speed. */
+#define SBTN 48
+static BOOL g_speed_on, g_pressed;
+static int g_sx, g_sy, g_hot = -1;
+
+static row_t *speed_row(void)
+{
+    row_t *r = g_rows;
+    while (r->apply != game_set_speed) r++;
+    r->cur = game_speed();
+    return r;
+}
+
+static int speed_hit(int x, int y)
+{
+    x -= g_sx; y -= g_sy;
+    if (!g_speed_on || x < 0 || y < 0 || x >= SPEED_W || y >= SPEED_H) return -1;
+    return x < SBTN ? 0 : x < SPEED_W - SBTN ? 1 : 2;
+}
+
+BOOL speed_message(UINT m, WPARAM wp, int x, int y)
+{
+    if (!g_speed_on) { g_hot = -1; return FALSE; }
+    if (m == WM_KEYDOWN && (wp == VK_PRIOR || wp == VK_NEXT)) {
+        step(speed_row() - g_rows, wp == VK_PRIOR ? 1 : -1);
+        return TRUE;
+    }
+    if (m == WM_MOUSEMOVE) { g_hot = speed_hit(x, y); return FALSE; }
+    if (m == WM_LBUTTONUP && g_pressed) { g_pressed = FALSE; return TRUE; }
+    if (m != WM_LBUTTONDOWN && m != WM_LBUTTONDBLCLK) return FALSE;
+    int h = speed_hit(x, y);
+    if (h < 0) return FALSE;
+    row_t *r = speed_row();
+    if (h == 1) set(r, r->def); else step(r - g_rows, h - 1);
+    g_pressed = TRUE;
+    return TRUE;
+}
+
+void speed_draw(DWORD *d, int pitch, int x, int y, BOOL shown)
+{
+    static HDC dc;
+    static DWORD *bits;
+    static int was = -1;
+    const COLORREF line = RGB(222, 140, 62), dim = RGB(92, 84, 78), white = RGB(255, 243, 226);
+    g_speed_on = shown && game_speed() && !g_open;
+    if (!g_speed_on) return;
+    g_sx = x; g_sy = y;
+    if (!dc) {
+        BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), SPEED_W, -SPEED_H, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+        dc = CreateCompatibleDC(NULL);
+        HBITMAP b = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+        if (b) SelectObject(dc, b); else bits = NULL;
+        SelectObject(dc, FONT(24, 700));
+    }
+    if (!bits) return;
+    row_t *r = speed_row();
+    int now = r->cur * 4 + g_hot + 1, k = nearest(r);
+    if (now != was) {
+        char v[16];
+        RECT q = { SBTN, 0, SPEED_W - SBTN, SPEED_H };
+        was = now;
+        snprintf(v, sizeof v, "%gx", r->cur / 100.0);
+        SetBkColor(dc, RGB(20, 18, 18));
+        ExtTextOutA(dc, 0, 0, ETO_OPAQUE, &(RECT){ 0, 0, SPEED_W, SPEED_H }, NULL, 0, NULL);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, r->cur == r->def ? white : line);
+        DrawTextA(dc, v, -1, &q, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        GdiFlush();
+        for (int i = 0; i < SPEED_H; i++)
+            for (int j = 0; j < SPEED_W; j++) {
+                int side = j < SBTN ? 0 : j >= SPEED_W - SBTN ? 2 : 1, a = side == 2 ? SPEED_W - 1 - j : j;
+                if (side == 1) continue;
+                int g = 74 - i + (g_hot == side ? 26 : 0);
+                DWORD c = g << 16 | g << 8 | (g + 4);
+                /* one arrow for slower, two for faster */
+                int n = side ? 2 : 1, from = side ? 11 : 17, u = a - from;
+                for (int s = 0; s < n; s++, u -= 13)
+                    if (u >= 0 && u < 13 && abs(2 * i + 1 - SPEED_H) <= u * 3 / 2) {
+                        COLORREF f = (side ? k < r->n - 1 : k > 0) ? (g_hot == side ? white : line) : dim;
+                        c = GetRValue(f) << 16 | GetGValue(f) << 8 | GetBValue(f);
+                    }
+                bits[i * SPEED_W + j] = c;
+            }
+        for (int i = 0; i < SPEED_H; i++)
+            for (int j = 0; j < SPEED_W; j++)
+                if (!i || !j || i == SPEED_H - 1 || j == SPEED_W - 1 || j == SBTN || j == SPEED_W - SBTN - 1)
+                    bits[i * SPEED_W + j] = 0x080808;
+    }
+    for (int i = 0; i < SPEED_H; i++) memcpy(d + (y + i) * pitch + x, bits + i * SPEED_W, SPEED_W * 4);
 }

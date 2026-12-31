@@ -39,6 +39,10 @@ void video_set_scroll(int speed);
 void video_set_smooth(int on);
 void game_set_fps(int fps);
 void game_set_traffic(int hz);
+void game_set_speed(int percent);
+int  game_speed(void);      /* 0 = cannot be changed */
+BOOL video_in_mission(void);
+BYTE *find_code(const void *what, int n);
 
 /* sharp text */
 void text_init(void);
@@ -55,6 +59,12 @@ void hint_paper(WORD *s, int pitch, int w, int h);
 BOOL panel_is_open(void);
 BOOL panel_message(UINT m, WPARAM wp, int x, int y);
 void panel_draw(DWORD *d, int pitch, int w, int h);
+
+/* the buttons for the game speed, in output pixels */
+#define SPEED_W 168
+#define SPEED_H 32
+void speed_draw(DWORD *d, int pitch, int x, int y, BOOL shown);
+BOOL speed_message(UINT m, WPARAM wp, int x, int y);
 
 /* 16-bit colour to 32-bit */
 #define RGB32(c) ((DWORD)(((c) & 0xf800) << 8 | ((c) & 0xe000) << 3 | ((c) & 0x7e0) << 5 | ((c) & 0x600) >> 1 \

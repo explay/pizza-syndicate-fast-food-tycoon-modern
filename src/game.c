@@ -64,7 +64,8 @@ DWORD patch_call(DWORD site, void *repl)
 /* --- traffic: the game moves cars and people once per drawn frame -------- */
 static void (THISCALL *o_iso_tick)(void *iso);
 static DWORD g_tick_ms;    /* 0 = with every frame, like the original */
-static int g_fps, g_traffic;
+static double g_fast_ms;   /* the same at the chosen game speed */
+static int g_fps, g_traffic, g_speed = 100;
 static LONG g_frames, g_flips;
 
 typedef struct { void *iso; double next; } tick_t;
@@ -84,12 +85,13 @@ static void THISCALL h_iso_tick(void *iso)
     double t = now_ms();
     int i;
     if (!g_tick_ms) { o_iso_tick(iso); return; }
+    double wait = video_in_mission() ? g_tick_ms : g_fast_ms; /* missions have their own clock */
     for (i = 0; i < 128 && g_ticks[i].iso && g_ticks[i].iso != iso; i++) ;
     if (i == 128) { memset(g_ticks, 0, sizeof g_ticks); i = 0; }
     g_ticks[i].iso = iso;
     if (t < g_ticks[i].next) return;
-    g_ticks[i].next += g_tick_ms;
-    if (g_ticks[i].next < t) g_ticks[i].next = t + g_tick_ms;
+    g_ticks[i].next += wait;
+    if (g_ticks[i].next < t) g_ticks[i].next = t + wait;
     o_iso_tick(iso);
 }
 
@@ -99,10 +101,29 @@ static void apply_speed(void)
     BYTE wait = g_fps > 0 ? (BYTE)max(1, min(20, 1000 / g_fps)) : 20;
     patch_mem(g_a->cursor_wait + 1, &wait, 1);
     g_tick_ms = g_fps > 0 ? 1000 / max(1, min(100, g_traffic)) : 0;
+    g_fast_ms = g_tick_ms * 100 / g_speed;
 }
 
 void game_set_fps(int fps) { g_fps = fps; apply_speed(); }
 void game_set_traffic(int hz) { g_traffic = hz; apply_speed(); }
+
+/* --- game speed ------------------------------------------------------------
+ * One thread moves the clock on by five minutes every 3125 ms, another one runs
+ * the restaurants ten times a second. Both just sleep in between. */
+static DWORD g_naps[3];     /* where they return to from Sleep */
+void game_set_speed(int pct) { g_speed = max(10, min(1000, pct)); apply_speed(); }
+int game_speed(void) { return g_naps[0] ? g_speed : 0; }
+
+static void find_naps(void)
+{
+    static const BYTE k_clock[] = { 0x83, 0xff, 0x32, 0x7e, 0x0d, 0x6a, 0x32, 0xff, 0x15 };
+    static const BYTE k_work[] = { 0x2b, 0xf8, 0x83, 0xc7, 0x64, 0x3b, 0xcb, 0x8b, 0xc7, 0x0f, 0x85 };
+    BYTE *c = find_code(k_clock, sizeof k_clock), *w = find_code(k_work, sizeof k_work);
+    if (!c || !w || c[19] != 0xff || w[30] != 0xff) { mod_log("game clock not found"); return; }
+    g_naps[0] = (DWORD)c + 13;
+    g_naps[1] = (DWORD)c + 25;
+    g_naps[2] = (DWORD)w + 36;
+}
 
 /* The main loop sleeps 20 ms after each round. Sleep only for what is left of
  * the frame instead. */
@@ -116,6 +137,9 @@ static void WINAPI h_sleep(DWORD ms)
         if (due < t - frame || due > t + frame) due = t;
         ms = max(1, (int)(due - t)); /* always give way to the game's other threads */
     }
+    else if (g_speed != 100)
+        for (int i = 0; i < 3; i++)
+            if ((DWORD)__builtin_return_address(0) == g_naps[i]) ms = max(1, ms * 100 / g_speed);
     o_sleep(ms);
 }
 
@@ -220,7 +244,8 @@ void game_init(void)
     timeBeginPeriod(1);
     g_fps = cfg_int("max_fps", 240);
     g_traffic = cfg_int("traffic_hz", 32);
-    apply_speed();
+    game_set_speed(cfg_int("game_speed", 100));
+    find_naps();
     o_iso_tick = (void *)patch_call(g_a->tick[0], h_iso_tick);
     patch_call(g_a->tick[1], h_iso_tick);
     patch_call(g_a->tick[2], h_iso_tick);

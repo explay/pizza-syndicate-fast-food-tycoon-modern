@@ -30,7 +30,9 @@
 #define VX (UI_W + PAD)
 #define TIP 400             /* scratch strip where tooltips are drawn */
 #define KEY 0x0020          /* "nothing drawn here"; almost black */
-#define CUR 320             /* size of the scratch squares for cursor and dragged item */
+#define CUR 320             /* size of the scratch squares for the cursor ... */
+#define ITEM 600            /* ... and for a dragged item, such as a pizza topping */
+#define ITEM_AT 160         /* the pointer in it: items hang by their top left corner */
 #define CUT_TOP 330         /* column where the top bar is widened */
 #define CUT_RIM 560         /* ... and the rim above the icon panel */
 #define HP 537              /* top row of the icon panel in the bottom bar */
@@ -833,16 +835,16 @@ static void compose_tip(DWORD *d, int dp, const WORD *s, int sp)
 /* Paste the cursor or the dragged item, scaled by pct / 100 output pixels.
  * It was drawn on black and on white, which tells both its colour and how much
  * of the background shows through. */
-static void compose_sprite(DWORD *d, int dp, const WORD *b, int bp, int pct)
+static void compose_sprite(DWORD *d, int dp, const WORD *b, int bp, int size, int c, int pct)
 {
-    int l = CUR, t = CUR, r = 0, e = 0, c = CUR / 2;
-    for (int y = 0; y < CUR; y++) {
+    int l = size, t = size, r = 0, e = 0;
+    for (int y = 0; y < size; y++) {
         const DWORD *p = (const DWORD *)(b + y * bp);
         DWORD any = 0;
-        for (int x = 0; x < CUR / 2; x++) any |= p[x] | ~p[CUR / 2 + x];
+        for (int x = 0; x < size / 2; x++) any |= p[x] | ~p[size / 2 + x];
         if (!any) continue; /* most rows are empty */
-        for (int x = 0; x < CUR; x++)
-            if (b[y * bp + x] || b[y * bp + CUR + x] != 0xffff) {
+        for (int x = 0; x < size; x++)
+            if (b[y * bp + x] || b[y * bp + size + x] != 0xffff) {
                 l = min(l, x); r = max(r, x);
                 t = min(t, y); e = max(e, y);
             }
@@ -857,18 +859,18 @@ static void compose_sprite(DWORD *d, int dp, const WORD *b, int bp, int pct)
          * blend only where an output pixel straddles two source pixels */
         int v = ((y - g_out_y) * 2 + 1) * 12800 / pct + c * 256 - 128, sy = v >> 8;
         int fy = max(0, min(256, ((v & 255) - 128) * max(100, pct) / 100 + 128));
-        if (sy < 0 || sy >= CUR - 1) continue;
+        if (sy < 0 || sy >= size - 1) continue;
         for (int x = x0; x <= x1; x++) {
             int u = ((x - g_out_x) * 2 + 1) * 12800 / pct + c * 256 - 128, sx = u >> 8;
             int fx = max(0, min(256, ((u & 255) - 128) * max(100, pct) / 100 + 128));
-            if (sx < 0 || sx >= CUR - 1) continue;
+            if (sx < 0 || sx >= size - 1) continue;
             const WORD *p = b + sy * bp + sx;
             int f[4] = { (256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy };
             const WORD *q[4] = { p, p + 1, p + bp, p + bp + 1 };
             int k[3] = { 0 }, w[3] = { 0 };
             for (int i = 0; i < 4; i++) {
                 if (!f[i]) continue;
-                DWORD m = RGB32(q[i][0]), n = RGB32(q[i][CUR]);
+                DWORD m = RGB32(q[i][0]), n = RGB32(q[i][size]);
                 k[0] += (m >> 16) * f[i]; k[1] += (m >> 8 & 255) * f[i]; k[2] += (m & 255) * f[i];
                 w[0] += (n >> 16) * f[i]; w[1] += (n >> 8 & 255) * f[i]; w[2] += (n & 255) * f[i];
             }
@@ -931,6 +933,22 @@ static void swap_rows(int part, int parts)
 
 static WORD g_plain[H][UI_W]; /* the interface without its text */
 
+/* The buttons for the game speed are on the rim of the bottom bar, next to the
+ * clock. Is it there, and is nothing lying on it? s: the interface */
+#define SPEED_X (CLOCK + 12)
+#define SPEED_Y (HB + 1)
+static BOOL speed_fits(const WORD *s, int p)
+{
+    int w = SPEED_W / OS, y = SPEED_Y + 6;
+    if (g_city ? g_full : !g_bar) return FALSE;
+    for (int x = SPEED_X; x <= SPEED_X + w; x += w / 6) {
+        if (!g_city) { if (ON_BOOK(x - g_extra / 2, y)) return FALSE; continue; }
+        WORD c = s[y * p + x];
+        if (light_of(c) > 15 || light_of(c) - min(min(c >> 11, c >> 6 & 31), c & 31) > 3) return FALSE;
+    }
+    return TRUE;
+}
+
 static void present(BOOL swap)
 {
     stage(0);
@@ -959,6 +977,7 @@ static void present(BOOL swap)
         enlarge(r, rp, f, fp);
         text_draw(r, rp, g_out * OS, H * OS, FALSE, place_text);
         stage(6);
+        speed_draw(r, rp, SPEED_X * OS, SPEED_Y * OS, speed_fits(f, fp));
         panel_draw(r, rp, g_out * OS, H * OS);
         /* The strips keep their content until the game draws them again. */
         static BOOL on_front, tip, cur, item;
@@ -972,11 +991,11 @@ static void present(BOOL swap)
         }
         const WORD *strips = on_front ? f : b;
         int pitch = on_front ? fp : bp;
-        if (menu && *(int *)(menu + 0x18a74)) {
+        if (menu) { /* the game hides the pointer, but not the item, above a pizza */
             const WORD *c = strips + g_gw + TIP;
             BOOL over = g_city && g_cur_x >= UI_W; /* items fit the city's scale */
-            if (item) compose_sprite(r, rp, c + 2 * CUR, pitch, over ? ZS * 50 : OS * 100);
-            if (cur) compose_sprite(r, rp, c, pitch, OS * g_cursor_pct);
+            if (item) compose_sprite(r, rp, c + 2 * CUR, pitch, ITEM, ITEM_AT, over ? ZS * 50 : OS * 100);
+            if (cur && *(int *)(menu + 0x18a74)) compose_sprite(r, rp, c, pitch, CUR, CUR / 2, OS * g_cursor_pct);
         }
         if (menu && tip && !panel_is_open() && *(int *)(menu + 0x18a68)) compose_tip(r, rp, strips, pitch);
         if (cfg_int("dump", 0)) {
@@ -1374,7 +1393,7 @@ static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
      * see all of the moves, so do it here, or there would be two pointers. */
     if (m == WM_MOUSEMOVE) SetCursor(NULL);
     if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) { SetCursor(NULL); return TRUE; }
-    if (panel_message(m, wp, ox, oy)) {
+    if (panel_message(m, wp, ox, oy) || speed_message(m, wp, ox, oy)) {
         if (mouse) {
             g_out_x = max(0, min(g_out * OS - 1, ox));
             g_out_y = max(0, min(H * OS - 1, oy));
@@ -1402,6 +1421,10 @@ static LRESULT CALLBACK h_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     }
     if (m == WM_MOUSEWHEEL) {
         int n = (short)HIWORD(wp) > 0 ? 1 : -1;
+        /* one big step for all that is waiting: the game may need long to draw one */
+        MSG q;
+        while (PeekMessageA(&q, w, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_REMOVE)) n += (short)HIWORD(q.wParam) > 0 ? 1 : -1;
+        if (!n) return 0;
         if (wp & MK_CONTROL) {
             video_set_cursor(g_cursor_pct + n * 10);
             cfg_save("cursor_size", g_cursor_pct);
@@ -1673,7 +1696,10 @@ static void zoom_and_scroll(void)
     int use = o_level ? 1 : meant, k;
     while (use < meant && (k_zoom[z] * use % meant || zoom_index(k_zoom[z] * use / meant) < 0)) use *= 2;
     k = zoom_index(k_zoom[z] * use / meant);
+    int sx = MAP(0x6c), sy = MAP(0x70);
     if (k != g_zoom || use != has || g_opened) show_zoom(map, k, has, use);
+    if (g_opened) /* the game put its man in the middle of a view of 540x480 */
+        scroll_to(map, sx + 270 - view_w(k) / 2, sy + 240 - view_h(k) / 2);
     g_opened = FALSE;
     g_ours = use != meant ? map : NULL;
 
@@ -1710,6 +1736,15 @@ static void zoom_and_scroll(void)
 typedef void (THISCALL *sprite_t)(void *s, void *surface, int x, int y);
 static sprite_t o_sprite;
 
+/* Two scratch squares, a black and a white one. */
+static void wipe_pair(WORD *px, int p, int size)
+{
+    for (int i = 0; i < size; i++, px += p) {
+        memset(px, 0, size * 2);
+        memset(px + size, 0xff, size * 2);
+    }
+}
+
 /* First cursor or tooltip of a frame: wipe the strips of the surface in use. */
 static void begin_pass(void *surface)
 {
@@ -1721,9 +1756,7 @@ static void begin_pass(void *surface)
     g_tip = g_cur_on = g_item_on = FALSE;
     if (!(px = lock(t, &p))) return;
     fill(px, p, g_gw, 0, g_gw + TIP, H);
-    px += g_gw + TIP;
-    for (int i = 0; i < CUR; i++, px += p)
-        for (int k = 0; k < 4; k++) memset(px + k * CUR, k & 1 ? 0xff : 0, CUR * 2);
+    wipe_pair(px + g_gw + TIP, p, CUR);
     o_unlock(t, NULL);
 }
 
@@ -1737,10 +1770,10 @@ static void THISCALL h_tip(void *s, void *surface, int x, int y)
 }
 
 /* Draw into a pair of scratch squares, relative to the pointer. */
-static void draw_pair(sprite_t fn, void *s, void *surface, int at, int dx, int dy)
+static void draw_pair(sprite_t fn, void *s, void *surface, int at, int size, int dx, int dy)
 {
     fn(s, surface, at + dx, dy);
-    fn(s, surface, at + dx + CUR, dy);
+    fn(s, surface, at + dx + size, dy);
 }
 
 /* The pointer may have jumped between screen areas since x, y were computed. */
@@ -1753,10 +1786,18 @@ static void offset(int *d, int x, int y, int most)
 static void THISCALL h_item(void *s, void *surface, int x, int y)
 {
     static int d[2];
+    int p, at = g_gw + TIP + 2 * CUR;
     begin_pass(surface);
+    if (!g_item_on) {
+        S *t = *(int *)((BYTE *)surface + 0x48) ? g_back : g_front;
+        WORD *px = t ? lock(t, &p) : NULL;
+        if (!px) return;
+        wipe_pair(px + at, p, ITEM);
+        o_unlock(t, NULL);
+    }
     g_item_on = TRUE;
-    offset(d, x, y, CUR / 2);
-    draw_pair(o_sprite, s, surface, g_gw + TIP + 2 * CUR + CUR / 2, d[0], CUR / 2 + d[1]);
+    offset(d, x, y, ITEM_AT);
+    draw_pair(o_sprite, s, surface, at + ITEM_AT, ITEM, d[0], ITEM_AT + d[1]);
 }
 
 static sprite_t o_cursor;
@@ -1767,7 +1808,7 @@ static void THISCALL h_cursor(void *s, void *surface, int x, int y)
     begin_pass(surface);
     g_cur_on = TRUE;
     offset(d, x, y, 40);
-    draw_pair(o_cursor, s, surface, at, d[0], CUR / 2 + d[1]);
+    draw_pair(o_cursor, s, surface, at, CUR, d[0], CUR / 2 + d[1]);
     /* the position it remembers */
     *(int *)((BYTE *)s + 0x98) += x - (at + d[0] + CUR);
     *(int *)((BYTE *)s + 0x9c) += y - (CUR / 2 + d[1]);
@@ -1953,6 +1994,8 @@ static void hook_mission(void)
     call_to(aim, sizeof k_aim, b, sizeof b);
 }
 
+BOOL video_in_mission(void) { return g_full == MISSION; }
+
 /* Has a mission begun or ended? */
 static void watch_mission(BOOL city, int menu)
 {
@@ -2017,7 +2060,7 @@ void video_init(void)
     g_vw = HR - HL + g_extra;
     g_gw = VX + g_out * OS + PAD;
     g_gh = HT + H * OS + PAD;
-    g_sw = g_gw + TIP + 4 * CUR;
+    g_sw = g_gw + TIP + 2 * CUR + 2 * ITEM;
     video_set_cursor(cfg_int("cursor_size", 100));
     video_set_scroll(cfg_int("scroll_speed", 700));
     video_set_smooth(cfg_int("smooth_graphics", 1));
