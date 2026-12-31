@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - New: hints next to the pointer show the whole explanation at once, in a wider box, instead of slowly scrolling it through one line. "Full hints at the pointer" in the F10 settings switches it off
 
