@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New: hints next to the pointer show the whole explanation at once, in a wider box, instead of slowly scrolling it through one line. "Full hints at the pointer" in the F10 settings switches it off
+
 ## 1.2.0
 
 - New: the mouse wheel scrolls lists and long texts, such as the news and the help

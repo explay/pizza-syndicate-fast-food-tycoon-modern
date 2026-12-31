@@ -782,6 +782,7 @@ static void compose_tip(DWORD *d, int dp, const WORD *s, int sp)
             if (s[j * sp + i] != KEY) { w = max(w, i + 1); h = j + 1; break; }
     if (!w) return;
     text_lift(plain[0], TIP, w, h, TRUE);
+    hint_paper(plain[0], TIP, w, h);
     layer_update(&g_ltip, s, sp, w, h, FALSE, TRUE);
     x = max(0, min((g_out - w) * OS, g_out_x + g_tip_dx * OS));
     y = g_out_y + g_tip_dy * OS;

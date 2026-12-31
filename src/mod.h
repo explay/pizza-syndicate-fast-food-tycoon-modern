@@ -47,6 +47,11 @@ void text_surfaces(const void *a, const void *b);
 void text_lift(WORD *s, int pitch, int w, int h, BOOL tip);
 void text_draw(DWORD *d, int pitch, int w, int h, BOOL tip, BOOL (*place)(int *x, int *y));
 
+/* full hints */
+void hint_init(void);
+void hint_set(int on);
+void hint_paper(WORD *s, int pitch, int w, int h);
+
 BOOL panel_is_open(void);
 BOOL panel_message(UINT m, WPARAM wp, int x, int y);
 void panel_draw(DWORD *d, int pitch, int w, int h);

@@ -26,6 +26,7 @@ static row_t g_rows[] = {
       "%d%%", NULL, video_set_cursor, 0, NULL },
     { "Smooth graphics", "smooth_graphics", 1, 2, { 0, 1 }, "On", "Off", video_set_smooth, 0, NULL },
     { "Sharp text", "sharp_text", 1, 2, { 0, 1 }, "On", "Off", text_set, 0, NULL },
+    { "Full hints at the pointer", "full_hints", 1, 2, { 0, 1 }, "On", "Off", hint_set, 0, NULL },
     { "Arrow key scrolling", "scroll_speed", 700, 6, { 0, 350, 700, 1050, 1400, 2100 },
       "%d", "Off", video_set_scroll, 0, NULL },
     { "Traffic speed", "traffic_hz", 32, 7, { 16, 24, 28, 32, 36, 40, 48 },
