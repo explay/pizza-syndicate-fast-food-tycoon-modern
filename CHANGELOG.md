@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: lists opened with the right mouse button, such as furniture and ingredients, were cut into pieces at the bottom bar and at the edge of the right panel. This now works for any list or window that hangs over them
+
 ## 1.4.1
 
 - New: game speed up to 8x

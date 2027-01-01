@@ -358,6 +358,8 @@ static BOOL g_snap_ok;
 static WORD g_book[H - HB][UI_W]; /* the window */
 static BYTE g_book_mask[H - HB][UI_W];
 static BOOL g_book_on;
+static int g_book_at;         /* how far it is moved to the right */
+static BOOL g_hanging;        /* it is only a list, see lift_popup */
 #define ON_BOOK(x, y) (g_book_on && (y) >= HB && (y) < H && (x) >= 0 && (x) < UI_W && g_book_mask[(y) - HB][x])
 static BOOL g_news_covered; /* also the line with the news */
 
@@ -393,14 +395,15 @@ static void lift_book(WORD *s, int sp)
 {
     static DWORD opened;
     int same = 0, all = 0;
-    BOOL was = g_book_on;
-    g_book_on = FALSE;
+    BOOL was = g_book_on && !g_hanging; /* the help unrolls and starts like a list */
+    g_book_on = g_hanging = FALSE;
     if (!g_extra || g_idle_menu < 0 || !g_snap_ok || !bar_covered(s, sp)) return;
     /* the face at the left stays free; otherwise it is another screen */
     for (int y = HP + 3; y < HP + 25; y++)
         for (int x = 2; x < 50; x++, all++) same += g_raw[y * g_raw_pitch + x] == g_snap[y - HB][x];
     if (same < all * 3 / 4) return;
     g_book_on = TRUE;
+    g_book_at = g_extra / 2;
     if (!was) opened = GetTickCount();
     BOOL fresh = GetTickCount() - opened < 500;
     if (fresh) memset(g_book_mask, 0, sizeof g_book_mask);
@@ -443,6 +446,142 @@ static void lift_book(WORD *s, int sp)
                 g_book[y - HB][x] = s[y * sp + x];
                 s[y * sp + x] = g_snap[y - HB][x];
             }
+}
+
+#define LOW_UP 6
+static WORD g_low[H - HB + LOW_UP][UI_W]; /* the bar and the rows above it, before a popup */
+static int g_low_menu = -1;
+static BOOL g_low_city, g_low_ok;
+
+static void low_snap(void)
+{
+    for (int y = HB - LOW_UP; y < H; y++)
+        memcpy(g_low[y - HB + LOW_UP], g_raw + y * g_raw_pitch, UI_W * 2);
+}
+
+/* Changed since the snapshot. In the city hole a popup is what is not KEY. */
+static BOOL low_diff(int x, int y)
+{
+    if (g_city && y < HB && x >= HL && x < HR) return g_raw[y * g_raw_pitch + x] != KEY;
+    return g_raw[y * g_raw_pitch + x] != g_low[y - HB + LOW_UP][x];
+}
+
+/* Take any popup hanging over the bar off it, like lift_book does for the
+ * news and the help. */
+static void lift_popup(WORD *s, int sp)
+{
+    BYTE *menu = g_a->menu ? *(BYTE **)g_a->menu : NULL;
+    if (!g_extra || !menu || (g_city && g_full != NORMAL) || g_idle_menu < 0) {
+        g_low_ok = FALSE;
+        return;
+    }
+    if (g_book_on) return;
+    int id = *(int *)(menu + g_a->m_id);
+    if (!g_low_ok || id != g_low_menu || g_city != g_low_city) {
+        low_snap();
+        g_low_menu = id;
+        g_low_city = g_city;
+        g_low_ok = TRUE;
+        return;
+    }
+    int n = 0;
+    for (int x = 0; x < UI_W; x++) n += low_diff(x, HB);
+    if (n > 560) { /* another screen */
+        low_snap();
+        return;
+    }
+    BYTE seed[UI_W];
+    memset(seed, 0, sizeof seed);
+    for (int x = 0; x < UI_W; x++) {
+        if (!low_diff(x, HB) || !low_diff(x, HB + 1)) continue;
+        int a = 0;
+        for (int y = HB - LOW_UP; y < HB; y++) a += low_diff(x, y);
+        seed[x] = a >= LOW_UP - 2;
+    }
+    int runs[32][2], nr = 0, l = -1, r = -1;
+    for (int x = 0; x < UI_W; x++) {
+        if (seed[x]) { if (l < 0) l = x; r = x; }
+        else if (l >= 0 && x - r > 3) {
+            if (r - l + 1 >= 24 && nr < 32) runs[nr][0] = l, runs[nr++][1] = r;
+            l = -1;
+        }
+    }
+    if (l >= 0 && r - l + 1 >= 24 && nr < 32) runs[nr][0] = l, runs[nr++][1] = r;
+    if (!nr) {
+        low_snap();
+        return;
+    }
+    memset(g_book_mask, 0, sizeof g_book_mask);
+    static short todo[(H - HB) * UI_W][4];
+    int tn = 0;
+    for (int i = 0; i < nr; i++) {
+        int xl = max(0, runs[i][0] - 12), xr = min(UI_W - 1, runs[i][1] + 12);
+        for (int x = runs[i][0]; x <= runs[i][1]; x++)
+            if (seed[x])
+                for (int y = HB; y <= HB + 1; y++)
+                    if (!g_book_mask[y - HB][x]) {
+                        g_book_mask[y - HB][x] = 1;
+                        todo[tn][0] = x, todo[tn][1] = y, todo[tn][2] = xl, todo[tn][3] = xr, tn++;
+                    }
+    }
+    while (tn) {
+        int cx = todo[tn - 1][0], cy = todo[tn - 1][1], xl = todo[tn - 1][2], xr = todo[tn - 1][3];
+        tn--;
+        for (int y = max(HB, cy - 2); y <= min(H - 1, cy + 2); y++)
+            for (int x = max(xl, cx - 2); x <= min(xr, cx + 2); x++)
+                if (!g_book_mask[y - HB][x] && low_diff(x, y)) {
+                    g_book_mask[y - HB][x] = 1;
+                    todo[tn][0] = x, todo[tn][1] = y, todo[tn][2] = xl, todo[tn][3] = xr, tn++;
+                }
+    }
+    /* close holes: black on black looks like no change */
+    for (int i = 0; i < nr; i++) {
+        int xl = max(0, runs[i][0] - 12), xr = min(UI_W - 1, runs[i][1] + 12), w = runs[i][1] - runs[i][0] + 1;
+        for (int y = HB; y < H; y++) {
+            int first = -1, gap = -1;
+            for (int x = xl; x <= xr; x++) {
+                if (g_book_mask[y - HB][x]) {
+                    if (first < 0) first = x;
+                    else if (gap >= 0 && x - gap <= w)
+                        for (int q = gap; q < x; q++) g_book_mask[y - HB][q] = 1;
+                    gap = -1;
+                } else if (first >= 0 && gap < 0) gap = x;
+            }
+        }
+        for (int x = xl; x <= xr; x++) {
+            int b = -1;
+            for (int y = H - 1; y >= HB; y--)
+                if (g_book_mask[y - HB][x]) { b = y; break; }
+            for (int y = HB; b >= 0 && y <= b; y++) g_book_mask[y - HB][x] = 1;
+        }
+    }
+    BOOL any = FALSE;
+    for (int y = HB; y < H && !any; y++)
+        for (int x = 0; x < UI_W; x++) any |= g_book_mask[y - HB][x] != 0;
+    if (any) {
+        g_book_on = g_hanging = g_news_covered = TRUE;
+        int w = 0;
+        for (int i = 1; i < nr; i++) if (runs[i][1] - runs[i][0] > runs[w][1] - runs[w][0]) w = i;
+        g_book_at = !g_city ? g_extra / 2 : runs[w][1] >= HR ? g_extra : runs[w][0] < HL ? 0 : -1;
+        for (int y = HB; y < H; y++)
+            for (int x = 0; x < UI_W; x++)
+                if (g_book_mask[y - HB][x]) {
+                    g_book[y - HB][x] = s[y * sp + x];
+                    s[y * sp + x] = g_low[y - HB + LOW_UP][x];
+                }
+    }
+    for (int y = HB - LOW_UP; y < H; y++) {
+        WORD *dst = g_low[y - HB + LOW_UP];
+        const WORD *src = g_raw + y * g_raw_pitch;
+        for (int x = 0; x < UI_W; x++) {
+            if (y >= HB) { if (!g_book_mask[y - HB][x]) dst[x] = src[x]; }
+            else {
+                BOOL in = FALSE;
+                for (int i = 0; i < nr; i++) in |= x >= runs[i][0] && x <= runs[i][1];
+                if (!in) dst[x] = src[x];
+            }
+        }
+    }
 }
 
 /* Does this screen have the bottom bar? Look at the panel between the icons.
@@ -594,6 +733,11 @@ static void anchor_from(int x0, int side)
             todo[n][0] = u, todo[n++][1] = v;
         }
     }
+    /* a list that was opened on the panel goes on there */
+    int rows = 0, same = 0, next = side == LEFT ? HL - 1 : HR;
+    for (int y = HT; y < HB - 1; y++)
+        if (g_mask[y][x0] == side) rows++, same += g_src[y * g_src_pitch + x0] == g_src[y * g_src_pitch + next];
+    if (rows > 10 && same > rows / 2) return;
     if (r - l < 100 || (side == LEFT && blue > n / 2 && n > 20000)) return;
     while (n--) g_mask[todo[n][1]][todo[n][0]] = MIDDLE;
 }
@@ -632,6 +776,7 @@ static void compose(WORD *d, int dp, WORD *s, int sp)
     int half = g_extra / 2;
     if (!g_city) {
         lift_book(s, sp);
+        lift_popup(s, sp);
         find_lit(s, sp);
         g_bar = has_bar(s, sp);
         if (g_bar && !g_book_on) keep_bar(s, sp);
@@ -656,11 +801,30 @@ static void compose(WORD *d, int dp, WORD *s, int sp)
         return;
     }
     g_bar = g_book_on = FALSE;
-    if (!g_full) { find_lit(s, sp); keep_bar(s, sp); }
+    if (!g_full) {
+        lift_popup(s, sp);
+        find_lit(s, sp);
+        if (!g_book_on) keep_bar(s, sp);
+    }
     g_src = s;
     g_src_pitch = sp;
     run_parallel(compose_city);
-    if (!g_full && g_extra) { anchor_from(HL, LEFT); anchor_from(HR - 1, RIGHT); }
+    if (!g_full && g_extra) {
+        anchor_from(HL, LEFT);
+        anchor_from(HR - 1, RIGHT);
+        for (int x = HL; x < HR; x++) /* the last row goes with the one above */
+            if (g_mask[HB - 1][x] && g_mask[HB - 2][x]) g_mask[HB - 1][x] = g_mask[HB - 2][x];
+    }
+    if (g_book_on) {
+        if (g_book_at < 0) { /* inside the view: below its upper part */
+            g_book_at = half;
+            for (int x = HL; x < HR; x++)
+                if (g_book_mask[0][x] && g_mask[HB - 2][x]) { g_book_at = SHIFT(g_mask[HB - 2][x]); break; }
+        }
+        for (int y = HB; y < H; y++)
+            for (int x = 0; x < UI_W; x++)
+                if (g_book_mask[y - HB][x]) g_ui[y][g_book_at + x] = g_book[y - HB][x];
+    }
 }
 
 /* Average of two pixels. */
@@ -905,9 +1069,9 @@ static BOOL place_text(int *x, int *y)
 {
     if (g_city && g_full && !SHOWN(*x, *y)) return FALSE;
     BOOL news = g_book_on && !g_news_covered && *x < 262 && *y >= 560;
-    BOOL below = !g_city && g_bar && *y >= HB && (news || !ON_BOOK(*x, *y));
+    BOOL below = (!g_city ? g_bar : !g_full) && *y >= HB && (news || !ON_BOOK(*x, *y));
     if (!news) ui_to_screen(x, *y);
-    if (below && ON_BOOK(*x - g_extra / 2 + 4, *y + 6)) return FALSE; /* hidden by the window */
+    if (below && ON_BOOK(*x - g_book_at + 4, *y + 6)) return FALSE; /* hidden by the window */
     *x *= OS;
     *y *= OS;
     return TRUE;
@@ -942,7 +1106,8 @@ static BOOL speed_fits(const WORD *s, int p)
     int w = SPEED_W / OS, y = SPEED_Y + 6;
     if (g_city ? g_full && g_full != MISSION : !g_bar) return FALSE;
     for (int x = SPEED_X; x <= SPEED_X + w; x += w / 6) {
-        if (!g_city) { if (ON_BOOK(x - g_extra / 2, y)) return FALSE; continue; }
+        if (ON_BOOK(x - g_book_at, y)) return FALSE;
+        if (!g_city || ON_BOOK(x, y)) continue;
         WORD c = s[y * p + x];
         if (light_of(c) > 15 || light_of(c) - min(min(c >> 11, c >> 6 & 31), c & 31) > 3) return FALSE;
     }
@@ -1132,10 +1297,12 @@ static HRESULT WINAPI h_ddcreate(GUID *g, IDirectDraw **out, IUnknown *u)
 #define ON_BAR(x, y) (g_bar && (y) >= HB && ((y) >= HP || (x) < CLOCK))
 
 /* --- mouse --------------------------------------------------------------- */
+/* a popup that belongs to the right panel but reaches over the city */
+#define ON_RIGHT(x, y) ((x) >= HL + g_extra && (x) < HR + g_extra && g_mask[y][(x) - g_extra] == RIGHT)
 static void ui_to_game(int *px, int y)
 {
     int x = *px, half = g_extra / 2;
-    if (!g_city && ON_BOOK(x - half, y)) { *px = x - half; return; }
+    if ((!g_city || !g_full) && ON_BOOK(x - g_book_at, y)) { *px = x - g_book_at; return; }
     if (g_city && LOW(y)) x = x < CUT_LOW ? x : x < CUT_LOW + g_extra ? CUT_LOW : x - g_extra;
     else if (g_city && g_full) x = CORNER(x - g_extra, y) || PANEL(x - g_extra) ? x - g_extra : min(U1 - 1, x - half);
     else if (!g_city && ON_BAR(x, y) && y < HP) return;
@@ -1154,7 +1321,7 @@ static void ui_to_game(int *px, int y)
         }
         x = x - to + from;
     } else if (x >= HR + g_extra) x -= g_extra;
-    else if (x >= HL) x = x < HR && g_mask[y][x] == LEFT ? x : x - half;
+    else if (x >= HL) x = x < HR && g_mask[y][x] == LEFT ? x : ON_RIGHT(x, y) ? x - g_extra : x - half;
     *px = x;
 }
 
@@ -1168,7 +1335,7 @@ static BOOL on_city(int x, int y)
         return !(u >= 0 && u < U1 && !CORNER(u, y) && g_mask[y][u]);
     }
     if (!g_city || y < HT || y >= HB || x < HL || x >= HR + g_extra) return FALSE;
-    if (x < HR && g_mask[y][x] == LEFT) return FALSE;
+    if ((x < HR && g_mask[y][x] == LEFT) || ON_RIGHT(x, y)) return FALSE;
     return !(u >= HL && u < HR && g_mask[y][u] == MIDDLE);
 }
 
@@ -1190,7 +1357,8 @@ static void ui_to_screen(int *px, int y)
     int x = *px;
     if (g_city && LOW(y)) x += x < CUT_LOW ? 0 : g_extra;
     else if (g_city && g_full) x += CORNER(x, y) || PANEL(x) ? g_extra : g_extra / 2;
-    else if (!g_city && (!ON_BAR(x, y) || ON_BOOK(x, y))) x += g_extra / 2;
+    else if (!(g_city && g_full) && ON_BOOK(x, y)) x += g_book_at;
+    else if (!g_city && !ON_BAR(x, y)) x += g_extra / 2;
     else if (g_city && y < HT) x = x < CUT_TOP ? x : x + g_extra;
     else if (y >= HP) {
         int i = 0;

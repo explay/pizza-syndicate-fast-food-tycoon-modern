@@ -27,6 +27,8 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Full screen view with the building panel (`g_full == SIDE`): the game asks for the view 0,0,625,600
 - [x] Repainting (`hook_repaint`): the game leaves out its background where the city covers it; it now compares with the original place of the view (`g_view`), and the hole is cleaned before popups are drawn. Found by its bytes, no address table
 - [x] Bottom bar on menu screens (`has_bar`, `menu_bar`): recognised by the panel between the icons
+- [x] Lists over the bar (`lift_popup`): whatever differs from the bar of the frame before and is joined to a change above it is taken off and laid on top in one piece (`g_book`). The help unrolls and starts like a list, hence `g_hanging`. In the city, a popup whose pixels go on over the edge of a panel moves with that panel (`anchor_from`)
+- Testing without a window: start the game on another desktop (`CreateDesktop`, `lpDesktop`), `test_input=1` takes posted mouse messages + `WM_APP`, `dump=1` writes the picture to `dump-out.bmp`
 - [x] Videos are 12 fps in the files (also those of the Mission CD). `log=1` shows the frames per second and the longest wait; 12 fps measured full screen and in message boxes
 - Smooth videos (made-up frames between the 12 per second) were tried and dropped: they looked bad
 - [x] Icons under the pointer (`find_lit`, `g_base`, `one_icon`): the bar is remembered without the icon under the pointer, the difference is that icon. Test the bar by hovering over each icon on several screens, not only by clicking; `SetCursorPos` alone does not make them grow, relative mouse input does
