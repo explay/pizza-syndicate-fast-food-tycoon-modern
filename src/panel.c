@@ -244,6 +244,21 @@ static row_t *speed_row(void)
     return r;
 }
 
+static int speed_now(void) { return video_in_mission() ? game_mission_speed() : game_speed(); }
+
+/* dir: -1 slower, 0 normal, 1 faster */
+static void speed_change(int dir)
+{
+    row_t *r = speed_row();
+    if (!video_in_mission()) {
+        if (dir) step(r - g_rows, dir); else set(r, r->def);
+        return;
+    }
+    int k = 0, now = game_mission_speed();
+    while (k < r->n - 1 && r->vals[k] < now) k++;
+    game_set_mission_speed(dir ? r->vals[max(0, min(r->n - 1, k + dir))] : 100); /* not saved */
+}
+
 static int speed_hit(int x, int y)
 {
     x -= g_sx; y -= g_sy;
@@ -255,7 +270,7 @@ BOOL speed_message(UINT m, WPARAM wp, int x, int y)
 {
     if (!g_speed_on) { g_hot = -1; return FALSE; }
     if (m == WM_KEYDOWN && (wp == VK_PRIOR || wp == VK_NEXT)) {
-        step(speed_row() - g_rows, wp == VK_PRIOR ? 1 : -1);
+        speed_change(wp == VK_PRIOR ? 1 : -1);
         return TRUE;
     }
     if (m == WM_MOUSEMOVE) { g_hot = speed_hit(x, y); return FALSE; }
@@ -263,8 +278,7 @@ BOOL speed_message(UINT m, WPARAM wp, int x, int y)
     if (m != WM_LBUTTONDOWN && m != WM_LBUTTONDBLCLK) return FALSE;
     int h = speed_hit(x, y);
     if (h < 0) return FALSE;
-    row_t *r = speed_row();
-    if (h == 1) set(r, r->def); else step(r - g_rows, h - 1);
+    speed_change(h - 1);
     g_pressed = TRUE;
     return TRUE;
 }
@@ -275,7 +289,7 @@ void speed_draw(DWORD *d, int pitch, int x, int y, BOOL shown)
     static DWORD *bits;
     static int was = -1;
     const COLORREF line = RGB(222, 140, 62), dim = RGB(92, 84, 78), white = RGB(255, 243, 226);
-    g_speed_on = shown && game_speed() && !g_open;
+    g_speed_on = shown && speed_now() && !g_open;
     if (!g_speed_on) return;
     g_sx = x; g_sy = y;
     if (!dc) {
@@ -287,16 +301,17 @@ void speed_draw(DWORD *d, int pitch, int x, int y, BOOL shown)
     }
     if (!bits) return;
     row_t *r = speed_row();
-    int now = r->cur * 4 + g_hot + 1, k = nearest(r);
+    int pct = speed_now(), top = video_in_mission() ? 400 : r->vals[r->n - 1];
+    int now = (pct * 4 + g_hot + 1) * 2 + video_in_mission();
     if (now != was) {
         char v[16];
         RECT q = { SBTN, 0, SPEED_W - SBTN, SPEED_H };
         was = now;
-        snprintf(v, sizeof v, "%gx", r->cur / 100.0);
+        snprintf(v, sizeof v, "%gx", pct / 100.0);
         SetBkColor(dc, RGB(20, 18, 18));
         ExtTextOutA(dc, 0, 0, ETO_OPAQUE, &(RECT){ 0, 0, SPEED_W, SPEED_H }, NULL, 0, NULL);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, r->cur == r->def ? white : line);
+        SetTextColor(dc, pct == 100 ? white : line);
         DrawTextA(dc, v, -1, &q, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         GdiFlush();
         for (int i = 0; i < SPEED_H; i++)
@@ -309,7 +324,7 @@ void speed_draw(DWORD *d, int pitch, int x, int y, BOOL shown)
                 int n = side ? 2 : 1, from = side ? 11 : 17, u = a - from;
                 for (int s = 0; s < n; s++, u -= 13)
                     if (u >= 0 && u < 13 && abs(2 * i + 1 - SPEED_H) <= u * 3 / 2) {
-                        COLORREF f = (side ? k < r->n - 1 : k > 0) ? (g_hot == side ? white : line) : dim;
+                        COLORREF f = (side ? pct < top : pct > r->vals[0]) ? (g_hot == side ? white : line) : dim;
                         c = GetRValue(f) << 16 | GetGValue(f) << 8 | GetBValue(f);
                     }
                 bits[i * SPEED_W + j] = c;

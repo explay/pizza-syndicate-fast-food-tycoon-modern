@@ -41,6 +41,8 @@ void game_set_fps(int fps);
 void game_set_traffic(int hz);
 void game_set_speed(int percent);
 int  game_speed(void);      /* 0 = cannot be changed */
+void game_set_mission_speed(int percent);
+int  game_mission_speed(void);
 BOOL video_in_mission(void);
 BYTE *find_code(const void *what, int n);
 

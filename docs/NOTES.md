@@ -33,8 +33,10 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Mission CD compared with the Polish version: same video files, player code, frame times and speed in the city
 - [x] Dragging the city (`drag_message`): done by the mod, because the game resets the pointer after every mouse message and counts queued ones twice
 - [x] `SetCursorPos`: cnc-ddraw overwrites the import, so `hook_setcursor` checks it twice a second and puts ours back in front
-- [x] Game speed (`find_naps`): one thread moves the clock on every 3125 ms, another runs the restaurants ten times a second; their Sleep calls are scaled. Missions have a clock of their own and are left alone. Buttons: `speed_draw`, `speed_message`
+- [x] Game speed (`find_naps`): one thread moves the clock on every 3125 ms, another runs the restaurants ten times a second; their Sleep calls are scaled. Buttons: `speed_draw`, `speed_message`
 - [x] Walking (`hook_walk`): paths advance by timeGetTime (0x403e5a) and so do waits at crossings; those four calls get a clock that runs at the game speed
+- [x] Mission speed (`g_mission_speed`, 0.5x to 4x, not saved, 1x at every start): timeGetTime and Sleep called from the mission code (`mission_code`), explosions (`g_blast`) and the countdown (`g_countdown`, game+0x2988 in ms, 10 ms per Sleep(10)). Above 300 ms per step the game skips time, hence 4x at most. Countdown per real second: 0.46, 0.91 (1x), 1.86 (2x), 3.76 (4x)
+- [x] Cars and people compared with one update per frame (`max_fps=0`), same save, 2 x 40 s: moving 54/53% against 54/52% with the mod at 1x, median speed 17/17 against 17/16, 90th percentile 60/59 against 60/54. At 8x: moving 52/51%, 90th percentile 484/480
 - [x] Small mission maps (`pad_view`): the game crashes (0x4042fd) if its view is much larger than the map, so the view is reduced to the map and centred on black
 - [x] Missions (`g_full == MISSION`, `hook_mission`): the game takes their view from one static rectangle (15,15,626,522); a size used nowhere else marks them. Two pieces of code contain the old position as numbers
 - [x] Carried items hang by their top left corner and can be about 400 pixels wide (`ITEM`). Above a pizza the game hides the pointer (+0x18a74) but not the item

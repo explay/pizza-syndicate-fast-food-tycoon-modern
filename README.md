@@ -12,7 +12,7 @@ A widescreen, high frame rate and compatibility mod that makes the 1999 PC game 
 - The "bites out of the desktop" start animation covers the whole screen again
 - City zoom from 50% to 200%, and an adjustable mouse pointer size
 - Missions of the syndicate in widescreen and with zoom
-- Game speed from 0.5x to 8x, with buttons next to the clock
+- Game speed from 0.5x to 8x in the city and 0.5x to 4x in missions, with buttons on the bar
 - Up to 240 fps in the city and smoother scrolling, with traffic kept at its own speed
 
 ![The same city in the original 4:3 view and with the mod, in widescreen and zoomed out](docs/before-after.jpg)
@@ -45,14 +45,14 @@ An optional extra: [polish-mission](polish-mission/README.md) builds an unoffici
 
 ## Traffic speed
 
-The original moved cars and people once per drawn frame, so their speed depended on the PC. The default of 32 steps per second is an estimate based on the 20 ms pause the game makes between frames.
+Cars and people move by elapsed time, so a high frame rate does not make them faster. `traffic_hz` only sets how often they are updated. The original did it once per drawn frame; with the default of 32 times per second they drive, walk and wait the same way.
 
 ## Controls
 
 | Input | Action |
 |---|---|
 | F10 | Mod settings |
-| Page Up, Page Down, buttons next to the clock | Game speed |
+| Page Up, Page Down, buttons on the bar | Game speed, also in missions |
 | Mouse wheel, numpad + and - | Zoom the city |
 | Mouse wheel on a list or long text | Scroll |
 | Ctrl + mouse wheel | Mouse pointer size |

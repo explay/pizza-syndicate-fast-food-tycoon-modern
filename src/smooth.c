@@ -154,7 +154,9 @@ void run_parallel(void (*job)(int part, int parts))
         for (int i = 1; i < n; i++) {
             g_go[i] = CreateEventA(NULL, FALSE, FALSE, NULL);
             g_done[i] = CreateEventA(NULL, FALSE, FALSE, NULL);
-            CloseHandle(CreateThread(NULL, 0, worker, (void *)i, 0, NULL));
+            HANDLE h = g_go[i] && g_done[i] ? CreateThread(NULL, 0, worker, (void *)i, 0, NULL) : NULL;
+            if (!h) { n = i; break; } /* do with fewer, or wait for it forever */
+            CloseHandle(h);
         }
         g_parts = n;
     }

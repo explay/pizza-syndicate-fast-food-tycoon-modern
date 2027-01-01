@@ -940,7 +940,7 @@ static WORD g_plain[H][UI_W]; /* the interface without its text */
 static BOOL speed_fits(const WORD *s, int p)
 {
     int w = SPEED_W / OS, y = SPEED_Y + 6;
-    if (g_city ? g_full : !g_bar) return FALSE;
+    if (g_city ? g_full && g_full != MISSION : !g_bar) return FALSE;
     for (int x = SPEED_X; x <= SPEED_X + w; x += w / 6) {
         if (!g_city) { if (ON_BOOK(x - g_extra / 2, y)) return FALSE; continue; }
         WORD c = s[y * p + x];
@@ -2054,7 +2054,10 @@ static void watch_mission(BOOL city, int menu)
     static RECT view;
     if (city && MENU(g_a->m_view + 8) == VX + MARK) {
         to_nominal();
-        if (g_full != MISSION) before = g_full, view = g_view;
+        if (g_full != MISSION) {
+            before = g_full, view = g_view;
+            game_set_mission_speed(100);
+        }
         g_full = MISSION;
         g_view = (RECT){ ML, MT, MR, MB };
         g_mission = menu;

@@ -3,6 +3,7 @@
 ## 1.4.1
 
 - New: game speed up to 8x
+- New: speed buttons in missions of the syndicate, from 0.5x to 4x. People, guards, explosions and the countdown change together, and every mission starts at normal speed
 - Fixed: a crash or freeze when a mission of the syndicate started ("iso->DeleteAnim"). The original game sometimes failed to pause the restaurants for the mission
 - The game speed now also applies to people and cars, not only to the clock
 - Fixed: missions inside buildings could not be zoomed out

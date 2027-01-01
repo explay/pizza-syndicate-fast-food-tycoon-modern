@@ -65,7 +65,7 @@ DWORD patch_call(DWORD site, void *repl)
 static void (THISCALL *o_iso_tick)(void *iso);
 static DWORD g_tick_ms;    /* 0 = with every frame, like the original */
 static double g_fast_ms;   /* the same at the chosen game speed */
-static int g_fps, g_traffic, g_speed = 100;
+static int g_fps, g_traffic, g_speed = 100, g_mission_speed = 100;
 static LONG g_frames, g_flips;
 
 typedef struct { void *iso; double next; } tick_t;
@@ -85,7 +85,7 @@ static void THISCALL h_iso_tick(void *iso)
     double t = now_ms();
     int i;
     if (!g_tick_ms) { o_iso_tick(iso); return; }
-    double wait = video_in_mission() ? g_tick_ms : g_fast_ms; /* missions have their own clock */
+    double wait = video_in_mission() ? g_tick_ms * 100.0 / g_mission_speed : g_fast_ms;
     for (i = 0; i < 128 && g_ticks[i].iso && g_ticks[i].iso != iso; i++) ;
     if (i == 128) { memset(g_ticks, 0, sizeof g_ticks); i = 0; }
     g_ticks[i].iso = iso;
@@ -116,6 +116,17 @@ void game_set_traffic(int hz) { g_traffic = hz; apply_speed(); }
 static DWORD g_naps[3];     /* where they return to from Sleep */
 void game_set_speed(int pct) { g_speed = max(10, min(1000, pct)); apply_speed(); }
 int game_speed(void) { return g_naps[0] ? g_speed : 0; }
+
+/* Missions have a speed of their own, which begins at 100 in each of them. */
+static DWORD g_mission_code;
+static DWORD g_countdown;   /* where the countdown returns to from Sleep(10), one step of 10 ms */
+void game_set_mission_speed(int pct) { g_mission_speed = max(10, min(400, pct)); }
+int game_mission_speed(void) { return g_mission_code ? g_mission_speed : 0; }
+
+/* Is this address in the code that runs the missions: countdown, guards, timers? */
+#define MISSION_BEFORE 0xab0
+#define MISSION_SIZE 0xd200
+static BOOL mission_code(DWORD at) { return g_mission_code && at - g_mission_code < MISSION_SIZE; }
 
 /* --- sounds ----------------------------------------------------------------
  * The game keeps the numbers of sounds it has unloaded, or never loaded, and
@@ -203,20 +214,23 @@ static void find_naps(void)
 }
 
 /* People and cars walk their paths by the time of the system, and wait by it at
- * some spots. Give that code a clock of its own that runs at the game speed. */
+ * some spots. Missions count down and move their guards by it as well. Give that
+ * code a clock of its own that runs at the game speed. */
 static DWORD (WINAPI *o_time)(void);
 static DWORD g_walk[4];     /* where it returns to from timeGetTime */
+static DWORD g_blast[2];    /* the same for explosions: their begin and how far they are */
 static CRITICAL_SECTION g_time_lock;
 static DWORD WINAPI h_time(void)
 {
     static double own;
     static DWORD last;
     DWORD from = (DWORD)__builtin_return_address(0), t = o_time();
-    if (from != g_walk[0] && from != g_walk[1] && from != g_walk[2] && from != g_walk[3]) return t;
+    if (from != g_walk[0] && from != g_walk[1] && from != g_walk[2] && from != g_walk[3] &&
+        from != g_blast[0] && from != g_blast[1] && !mission_code(from)) return t;
     EnterCriticalSection(&g_time_lock);
     t = o_time();
     if (!last) own = last = t;
-    own += (double)(t - last) * (video_in_mission() ? 100 : g_speed) / 100;
+    own += (double)(t - last) * (video_in_mission() ? g_mission_speed : g_speed) / 100;
     last = t;
     t = (DWORD)(unsigned long long)own;
     LeaveCriticalSection(&g_time_lock);
@@ -230,6 +244,7 @@ static void hook_walk(void)
         { 8, { 0x2b, 0x47, 0x38, 0x3d, 0xf4, 0x01, 0, 0 } },
         { 18, { 0x8b, 0x96, 0x78, 0xcf, 0, 0, 0x8b, 0x8a, 0x7c, 0x65, 0, 0, 0x8b, 0x14, 0x39, 0x89, 0x42, 0x38 } },
         { 8, { 0x2b, 0x43, 0x38, 0x3d, 0xe8, 0x03, 0, 0 } } };
+    static const BYTE k_mission[] = { 0x81, 0xec, 0xb4, 0x08, 0, 0, 0x83, 0xc0, 0xfd, 0x83, 0xf8, 0x7b, 0x53, 0x55, 0x56 };
     DWORD at[4];
     for (int i = 0; i < 4; i++) {
         BYTE *p = find_code(k[i].code, k[i].n);
@@ -240,6 +255,20 @@ static void hook_walk(void)
     o_time = hook_import("WINMM.dll", "timeGetTime", h_time);
     if (!o_time) { mod_log("timeGetTime not found"); o_time = timeGetTime; return; }
     memcpy(g_walk, at, sizeof at);
+    BYTE *m = find_code(k_mission, sizeof k_mission);
+    static const BYTE k_count[] = { 0x83, 0xc2, 0xf6, 0x89, 0x90 };
+    static const BYTE k_blast[] = { 0x8b, 0x8e, 0x78, 0xcf, 0, 0, 0x5f, 0x89, 0x81, 0x6c, 0x5b, 0, 0 };
+    static const BYTE k_spread[] = { 0x8b, 0x8e, 0x78, 0xcf, 0, 0, 0xbd, 0x64, 0, 0, 0, 0x2b, 0x81, 0x6c, 0x5b, 0 };
+    BYTE *c = find_code(k_count, sizeof k_count);
+    /* all or nothing: people must not be faster than the countdown */
+    if (m && c && c[-0x3f] == 0x6a && c[-0x3e] == 10 && c[-0x3d] == 0xff) {
+        g_mission_code = (DWORD)m - 0x19 - MISSION_BEFORE;
+        g_countdown = (DWORD)c - 0x37;
+    }
+    else mod_log("code of the missions not found");
+    BYTE *b = find_code(k_blast, sizeof k_blast), *s = find_code(k_spread, sizeof k_spread);
+    if (b && s && b[-6] == 0xff && s[-6] == 0xff) g_blast[0] = (DWORD)b, g_blast[1] = (DWORD)s;
+    else mod_log("explosions not found");
 }
 
 /* The main loop sleeps 20 ms after each round. Sleep only for what is left of
@@ -254,6 +283,16 @@ static void WINAPI h_sleep(DWORD ms)
         if (due < t - frame || due > t + frame) due = t;
         ms = max(1, (int)(due - t)); /* always give way to the game's other threads */
     }
+    else if (g_mission_speed != 100 && (DWORD)__builtin_return_address(0) == g_countdown) {
+        /* too short for Sleep alone at high speeds, so keep to a plan; at normal
+         * speed a step really takes about 10.9 ms */
+        static double next;
+        double t = now_ms(), step = 1090.0 / g_mission_speed;
+        next += step;
+        if (next < t - 50 || next > t + step) next = t + step;
+        ms = max(1, (int)(next - t));
+    }
+    else if (g_mission_speed != 100 && mission_code((DWORD)__builtin_return_address(0))) ms = max(1, ms * 100 / g_mission_speed);
     else if (g_speed != 100)
         for (int i = 0; i < 3; i++)
             if ((DWORD)__builtin_return_address(0) == g_naps[i]) ms = max(1, ms * 100 / g_speed);
