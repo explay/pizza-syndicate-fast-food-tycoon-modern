@@ -51,7 +51,7 @@ Cars and people move by elapsed time, so a high frame rate does not make them fa
 
 | Input | Action |
 |---|---|
-| F10 | Mod settings |
+| F10 | Mod settings, and "Refresh screen" if something is shown wrongly |
 | Page Up, Page Down, buttons on the bar | Game speed, also in missions |
 | Mouse wheel, numpad + and - | Zoom the city |
 | Mouse wheel on a list or long text | Scroll |

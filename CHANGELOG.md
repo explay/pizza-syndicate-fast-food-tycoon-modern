@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.3
+
+- Fixed: the bottom bar was mixed up after a mission of the syndicate was left (since 1.4.2)
+- Fixed: an icon of the bottom bar could be shown twice after a menu was closed (since 1.4.2)
+- New: "Refresh screen" in the mod settings (F10) draws everything anew, in case something is ever shown wrongly
+
 ## 1.4.2
 
 - Fixed: lists opened with the right mouse button, such as furniture and ingredients, were cut into pieces at the bottom bar and at the edge of the right panel. This now works for any list or window that hangs over them

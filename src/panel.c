@@ -40,7 +40,8 @@ static row_t g_rows[] = {
 };
 #define ROWS ((int)(sizeof g_rows / sizeof *g_rows))
 #define RESET ROWS
-#define CLOSE (ROWS + 1)
+#define REFRESH (ROWS + 1)
+#define CLOSE (ROWS + 2)
 
 static BOOL g_open, g_dirty;
 static int g_sel, g_px, g_py;   /* selected row, position in the picture */
@@ -85,15 +86,15 @@ static void toggle(void)
 static void activate(void)
 {
     if (g_sel == CLOSE) toggle();
+    else if (g_sel == REFRESH) { toggle(); video_refresh(); }
     else if (g_sel == RESET) for (int i = 0; i < ROWS; i++) set(&g_rows[i], g_rows[i].def);
     else if (g_rows[g_sel].n == 2) step(g_sel, g_rows[g_sel].cur ? -1 : 1);
 }
 
 static RECT button(int i)
 {
-    RECT r = { 50, TOP + ROWS * ROW + 25, PW / 2 - 15, PH - 35 };
-    if (i == CLOSE) r.left = PW / 2 + 15, r.right = PW - 50;
-    return r;
+    int l = 50 + (i - RESET) * 320;
+    return (RECT){ l, TOP + ROWS * ROW + 25, l + 300, PH - 35 };
 }
 
 /* What is at this position of the panel? */
@@ -145,7 +146,7 @@ BOOL panel_message(UINT m, WPARAM wp, int x, int y)
         else if (wp == VK_UP) g_sel = (g_sel + CLOSE) % (CLOSE + 1);
         else if (wp == VK_DOWN) g_sel = (g_sel + 1) % (CLOSE + 1);
         else if (wp == VK_LEFT || wp == VK_RIGHT) {
-            if (g_sel >= ROWS) g_sel = g_sel == RESET ? CLOSE : RESET;
+            if (g_sel >= ROWS) g_sel = max(RESET, min(CLOSE, g_sel + (wp == VK_LEFT ? -1 : 1)));
             else step(g_sel, wp == VK_LEFT ? -1 : 1);
         } else if (wp == VK_RETURN || wp == VK_SPACE) activate();
         return TRUE;
@@ -215,7 +216,7 @@ static void render(void)
         RECT b = button(i);
         box(b.left, b.top, b.right, b.bottom, i == g_sel ? line : lit);
         text(g_font, i == g_sel ? back : white, b.left, b.top, b.right, b.bottom, DT_CENTER,
-             i == RESET ? "Reset to defaults" : "Close");
+             i == RESET ? "Defaults" : i == REFRESH ? "Refresh screen" : "Close");
     }
     GdiFlush();
 }

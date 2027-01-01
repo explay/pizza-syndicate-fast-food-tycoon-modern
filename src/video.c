@@ -72,6 +72,7 @@ static int g_scroll_speed;  /* arrow keys, interface pixels per second */
 static BOOL g_tip;
 static int g_rekey;         /* clear the hole for this many frames */
 static int g_hole = HB;     /* its bottom; popups may sit below */
+static RECT g_popup;        /* popups drawn over the city so far */
 
 /* The first magnifier shows the city on the whole screen, with one button that
  * moves into the corner. The game still draws parts of its hidden interface;
@@ -199,6 +200,20 @@ static int chroma(WORD c)
     return abs((c >> 11) - (c & 31)) + abs((c >> 11) - (c >> 6 & 31));
 }
 
+static int g_odd;           /* pictures in a row with another bar */
+/* How many places between the icons look like the normal bottom bar? s is its
+ * first row. The bar of a mission has none. */
+static int bar_gaps(const WORD *s, int sp)
+{
+    int same = 0;
+    for (int i = 0; i < GAPS; i++) {
+        int n = 0;
+        for (int y = HP + 8 - HB; y < H - 8 - HB; y++) n += !memcmp(s + y * sp + k_gap[i] - 1, g_idle[y] + k_gap[i] - 1, 4);
+        same += n > (H - HP - 16) * 3 / 4;
+    }
+    return same;
+}
+
 /* Find the lit icons; plain ones are grey. Without any, remember the bar. */
 static void find_lit(const WORD *s, int sp)
 {
@@ -221,6 +236,11 @@ static void find_lit(const WORD *s, int sp)
     BOOL known = g_base_menu == menu && (g_base_lit < 0 || g_lit[g_base_lit]);
     for (int i = 0; i <= GAPS; i++) g_hot[i] = known && g_lit[i] && i != g_base_lit;
     if (total || !g_city) return;
+    /* the last picture of a mission or the first of a city can be a mix */
+    if (g_idle_menu >= 0 && bar_gaps(s + HB * sp, sp) < GAPS / 2) {
+        if (++g_odd < 20) return;
+    }
+    g_odd = 0;
     for (int y = HB; y < H; y++) memcpy(g_idle[y - HB], s + y * sp, UI_W * 2);
     g_idle_menu = menu;
 }
@@ -476,17 +496,28 @@ static void lift_popup(WORD *s, int sp)
         return;
     }
     if (g_book_on) return;
+    static DWORD since;
     int id = *(int *)(menu + g_a->m_id);
     if (!g_low_ok || id != g_low_menu || g_city != g_low_city) {
         low_snap();
         g_low_menu = id;
         g_low_city = g_city;
         g_low_ok = TRUE;
+        since = GetTickCount();
         return;
     }
-    int n = 0;
-    for (int x = 0; x < UI_W; x++) n += low_diff(x, HB);
-    if (n > 560) { /* another screen */
+    if (GetTickCount() - since < 300) { /* still a mix of both screens */
+        low_snap();
+        return;
+    }
+    int n = 0, wide = 0;
+    for (int x = 0; x < UI_W; x++) {
+        n += low_diff(x, HB);
+        for (int y = HB; y < H; y++) if (low_diff(x, y)) { wide++; break; }
+    }
+    /* another screen: a popup leaves part of the bar alone, and it cannot
+     * bring back a bar that was not there, as after a mission */
+    if (n > 560 || wide > 700 || (!bar_gaps(g_low[LOW_UP], UI_W) && bar_gaps(g_raw + HB * g_raw_pitch, g_raw_pitch))) {
         low_snap();
         return;
     }
@@ -533,6 +564,15 @@ static void lift_popup(WORD *s, int sp)
                     g_book_mask[y - HB][x] = 1;
                     todo[tn][0] = x, todo[tn][1] = y, todo[tn][2] = xl, todo[tn][3] = xr, tn++;
                 }
+    }
+    /* an icon that went out, or a bar that came back, is no popup */
+    int changed = 0, plain = 0;
+    for (int y = HB; y < H; y++)
+        for (int x = 0; x < UI_W; x++)
+            if (g_book_mask[y - HB][x]) changed++, plain += g_raw[y * g_raw_pitch + x] == g_idle[y - HB][x];
+    if (plain > changed / 2) {
+        low_snap();
+        return;
     }
     /* close holes: black on black looks like no change */
     for (int i = 0; i < nr; i++) {
@@ -1126,6 +1166,24 @@ static BOOL speed_fits(const WORD *s, int p)
     return TRUE;
 }
 
+/* "Refresh screen" in the settings: forget everything that was remembered from
+ * earlier pictures. Only the plain bar is kept until the city shows it again,
+ * as the other screens cannot be widened without it. */
+static volatile LONG g_refresh;
+void video_refresh(void) { InterlockedExchange(&g_refresh, 1); }
+
+static void forget(void)
+{
+    g_low_ok = g_snap_ok = g_book_on = g_hanging = g_news_covered = g_bar = FALSE;
+    g_base_menu = -1;
+    g_odd = 20;
+    memset(g_mask, 0, sizeof g_mask);
+    memset(g_ui, 0, sizeof g_ui);
+    g_lui.w = g_lcity.w = g_ltip.w = 0;
+    if (g_city && g_full == NORMAL && IsRectEmpty(&g_popup)) g_rekey = 4; /* leftovers over the city */
+    mod_log("screen refreshed");
+}
+
 static void present(BOOL swap)
 {
     stage(0);
@@ -1134,6 +1192,7 @@ static void present(BOOL swap)
     DWORD *r;
     EnterCriticalSection(&g_cs);
     g_city = city_active();
+    if (InterlockedExchange(&g_refresh, 0)) forget();
     b = lock(g_back, &bp);
     f = lock(g_front, &fp);
     r = lock32(g_rback, &rp);
@@ -2050,7 +2109,7 @@ static void THISCALL h_cursor(void *s, void *surface, int x, int y)
  * the city was meant to be for that. Popups are then drawn on a clean hole. */
 static void (THISCALL *o_clip)(void *surface, int l, int t, int r, int b);
 static void (THISCALL *o_draw)(BYTE *o, int x, int y);
-static RECT g_dirty, g_popup; /* what is being repainted; popups drawn so far */
+static RECT g_dirty;        /* what is being repainted */
 
 static void clean_hole(const RECT *part)
 {
