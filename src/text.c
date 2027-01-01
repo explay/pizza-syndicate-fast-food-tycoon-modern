@@ -394,13 +394,20 @@ static BOOL intact(const rec_t *r, const WORD *s, int pitch)
 
 /* The name of the city above the clock is made on a surface of its own and then
  * copied to the bar. Find out where a letter went. */
-static void find_label(rec_t *r, const WORD *s, int pitch, int w, int h)
+static void find_label(int *at, const WORD *s, int pitch, int w, int h)
 {
+    rec_t *r = g_rec[*at];
     int x0 = r->x, y0 = r->y;
-    r->tries++;
+    /* slow, so not with every frame */
+    if (r->tries++ > 3 && r->tries % 32) return;
     for (r->y = 512; r->y + r->h <= min(h, 550); r->y++)
         for (r->x = 260; r->x + r->w <= min(w, 356); r->x++)
             if (intact(r, s, pitch)) {
+                /* the name is drawn again and again: replace the old letter */
+                for (int i = *at - 1; i >= 0; i--) {
+                    const rec_t *q = g_rec[i];
+                    if (q->label && q->x == r->x && q->y == r->y) { drop(i); --*at; }
+                }
                 r->ox += r->x - x0;
                 r->oy += r->y - y0;
                 r->tip = FALSE;
@@ -420,7 +427,7 @@ void text_lift(WORD *s, int pitch, int w, int h, BOOL tip)
     /* backwards, because letters overlap: what the last one covers comes first */
     for (int i = g_nrec - 1; i >= 0; i--) {
         rec_t *r = g_rec[i];
-        if (r->tip && !tip && r->tries < 1000) find_label(r, s, pitch, w, h);
+        if (r->tip && !tip && r->tries < 1000) find_label(&i, s, pitch, w, h);
         if (r->tip != tip) continue;
         r->lifted = g_on && r->x + r->w <= w && r->y + r->h <= h && intact(r, s, pitch);
         if (!r->lifted) {
@@ -429,6 +436,7 @@ void text_lift(WORD *s, int pitch, int w, int h, BOOL tip)
             continue;
         }
         r->misses = 0;
+        if (tip) r->tries = 1000; /* belongs to a tooltip */
         const WORD *before = r->px, *after = before + r->w * r->h;
         for (int k = 0; k < r->w * r->h; k++)
             if (before[k] != after[k]) s[(r->y + k / r->w) * pitch + r->x + k % r->w] = before[k];

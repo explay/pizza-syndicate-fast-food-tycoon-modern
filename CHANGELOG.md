@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+
+- The game speed now also applies to people and cars, not only to the clock
+- Fixed: missions inside buildings could not be zoomed out
+- Fixed: the frame rate dropped while hints were shown and for some seconds after (since 1.4.0)
+
 ## 1.4.0
 
 - New: buttons for the game speed next to the clock, from 0.5x to 4x. Page Up and Page Down do the same, and a click on the number goes back to normal

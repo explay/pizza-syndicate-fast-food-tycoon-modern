@@ -157,7 +157,7 @@ static void fill(WORD *p, int pitch, int x0, int y0, int x1, int y1)
 static BOOL city_active(void)
 {
     BYTE *menu = *(BYTE **)g_a->menu;
-    return menu && *(int *)(menu + g_a->m_active) && *(int *)(menu + g_a->m_view) == VX;
+    return menu && *(int *)(menu + g_a->m_active) && *(int *)(menu + g_a->m_view) >= VX;
 }
 
 #define FADE 6
@@ -1638,10 +1638,46 @@ static void hook_level(void)
     else mod_log("scale function not found");
 }
 
+#define MAP_W (MAP(0x84) * MAP(0xcfa0))
+#define MAP_H (MAP(0x88) / 2 * MAP(0xcfa4))
+
+/* The inside of a building can be smaller than the view. The game crashes if it
+ * has to draw more than the map, so its view is made smaller, with black around. */
+static int g_pad_x, g_pad_y;
+static BYTE *g_stub[2];     /* code that knows where the view begins */
+static void pad_view(BYTE *map, int zoom, int *rect)
+{
+    int w = view_w(zoom), h = view_h(zoom);
+    g_pad_x = g_full == MISSION ? max(0, (w - MAP_W) / 2) : 0;
+    g_pad_y = g_full == MISSION ? max(0, (h - MAP_H) / 2) : 0;
+    rect[0] = VX + g_pad_x;
+    rect[1] = HT + g_pad_y;
+    rect[2] = g_pad_x ? rect[0] + MAP_W : VX + w;
+    rect[3] = g_pad_y ? rect[1] + MAP_H : HT + h;
+    if (g_full != MISSION || !g_stub[0]) return;
+    *(int *)(g_stub[0] + 2) = 0x10 - ML + rect[0];
+    *(int *)(g_stub[0] + 8) = 0x10 - MT + rect[1];
+    *(int *)(g_stub[1] + 2) = 0x57 - ML + rect[0];
+    *(int *)(g_stub[1] + 12) = 0x40 - MT + rect[1];
+    FlushInstructionCache(GetCurrentProcess(), g_stub[0], 64);
+    FlushInstructionCache(GetCurrentProcess(), g_stub[1], 64);
+    if (!g_pad_x && !g_pad_y) return;
+    for (int i = 0; i < 2; i++) {
+        S *s = i ? g_back : g_front;
+        int p;
+        WORD *px = s ? lock(s, &p) : NULL;
+        if (!px) continue;
+        for (int y = HT; y < HT + h; y++) memset(px + y * p + VX, 0, w * 2);
+        o_unlock(s, NULL);
+    }
+}
+
 /* Does the map fill the view at this zoom? scale: what the map has, compared to
  * what the zoom is meant for. */
 static BOOL map_fits(BYTE *map, int zoom, int has, int meant)
 {
+    /* the inside of a building: until all of it is shown */
+    if (g_full == MISSION) return zoom == ZOOMS - 1 || MAP_W > view_w(zoom + 1) || MAP_H > view_h(zoom + 1);
     return MAP(0x84) * MAP(0xcfa0) * has * k_zoom[zoom] >= VIEW_W * OS * 2 * meant
         && MAP(0x88) / 2 * MAP(0xcfa4) * has * k_zoom[zoom] >= VIEW_H * OS * 2 * meant;
 }
@@ -1659,18 +1695,15 @@ static void show_zoom(BYTE *map, int zoom, int has, int use)
     int *rect = (int *)(*(BYTE **)g_a->menu + g_a->m_view);
     /* keep the spot under the pointer in place */
     if (g_cur_x >= UI_W) px = g_out_x - X0 * OS, py = g_out_y - Y0 * OS;
-    double u = (MAP(0x6c) + px * 2.0 / old) * has / use, v = (MAP(0x70) + py * 2.0 / old) * has / use;
+    double u = (MAP(0x6c) - g_pad_x + px * 2.0 / old) * has / use, v = (MAP(0x70) - g_pad_y + py * 2.0 / old) * has / use;
     if (use != has) o_level(map, 64 / use, 32 / use, use, 0);
     g_zoom = zoom;
     int x = (int)floor(u - px * 2.0 / ZS + .5), y = (int)floor(v - py * 2.0 / ZS + .5);
     /* like the game's own function, but that one repaints the whole screen */
-    rect[0] = VX;
-    rect[1] = HT;
-    rect[2] = VX + view_w(zoom);
-    rect[3] = HT + view_h(zoom);
+    pad_view(map, zoom, rect);
     if (g_full != MISSION) memcpy((BYTE *)g_world + g_world_view, rect, 16);
     memcpy(map + 0xcf7c, rect, 16);
-    scroll_to(map, x, y);
+    scroll_to(map, x + g_pad_x, y + g_pad_y);
     (*(BYTE **)(map + 0xcf78))[0x5b96] = 0; /* redraw everything, not just what moved */
     if (g_cur_x >= UI_W) {
         g_cur_x = g_out_x;
@@ -1716,7 +1749,7 @@ static void zoom_and_scroll(void)
     int sx = MAP(0x6c), sy = MAP(0x70);
     if (k != g_zoom || use != has || g_opened) show_zoom(map, k, has, use);
     if (g_opened) /* the game put its man in the middle of a view of 540x480 */
-        scroll_to(map, sx + 270 - view_w(k) / 2, sy + 240 - view_h(k) / 2);
+        scroll_to(map, sx + 270 - view_w(k) / 2 + g_pad_x, sy + 240 - view_h(k) / 2 + g_pad_y);
     g_opened = FALSE;
     g_ours = use != meant ? map : NULL;
 
@@ -1974,7 +2007,7 @@ static void hook_furniture(void)
 #define MARK 701
 static int g_mission;       /* the screen of the mission */
 
-static void call_to(BYTE *at, int size, const BYTE *code, int n)
+static BYTE *call_to(BYTE *at, int size, const BYTE *code, int n)
 {
     BYTE *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE), c[16];
     memset(c, 0x90, sizeof c);
@@ -1982,6 +2015,7 @@ static void call_to(BYTE *at, int size, const BYTE *code, int n)
     c[0] = 0xe8;
     *(DWORD *)(c + 1) = (DWORD)t - (DWORD)at - 5;
     patch_mem((DWORD)at, c, size);
+    return t;
 }
 
 static void hook_mission(void)
@@ -2003,12 +2037,12 @@ static void hook_mission(void)
     BYTE a[13] = { 0x81, 0xee, 0, 0, 0, 0, 0x81, 0xef, 0, 0, 0, 0, 0xc3 };
     *(int *)(a + 2) = 0x10 - ML + VX;
     *(int *)(a + 8) = 0x10 - MT + HT;
-    call_to(hit, sizeof k_hit, a, sizeof a);
+    g_stub[0] = call_to(hit, sizeof k_hit, a, sizeof a);
     /* add ebx, x; mov [esp + 60h], ebx (one deeper in here); add ebp, y; ret */
     BYTE b[17] = { 0x81, 0xc3, 0, 0, 0, 0, 0x89, 0x5c, 0x24, 0x64, 0x81, 0xc5, 0, 0, 0, 0, 0xc3 };
     *(int *)(b + 2) = 0x57 - ML + VX;
     *(int *)(b + 12) = 0x40 - MT + HT;
-    call_to(aim, sizeof k_aim, b, sizeof b);
+    g_stub[1] = call_to(aim, sizeof k_aim, b, sizeof b);
 }
 
 BOOL video_in_mission(void) { return g_full == MISSION; }
@@ -2028,6 +2062,7 @@ static void watch_mission(BOOL city, int menu)
         g_rekey = 4;
         g_window = FALSE;
         g_opened = TRUE;
+        g_pad_x = g_pad_y = 0;
     }
     else if (g_full == MISSION && (!city || menu != g_mission)) {
         g_full = before;

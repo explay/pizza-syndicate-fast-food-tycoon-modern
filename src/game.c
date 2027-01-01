@@ -173,6 +173,45 @@ static void find_naps(void)
     g_naps[2] = (DWORD)w + 36;
 }
 
+/* People and cars walk their paths by the time of the system, and wait by it at
+ * some spots. Give that code a clock of its own that runs at the game speed. */
+static DWORD (WINAPI *o_time)(void);
+static DWORD g_walk[4];     /* where it returns to from timeGetTime */
+static DWORD WINAPI h_time(void)
+{
+    static double own;
+    static DWORD last;
+    static LONG busy;
+    DWORD from = (DWORD)__builtin_return_address(0), t = o_time();
+    if (from != g_walk[0] && from != g_walk[1] && from != g_walk[2] && from != g_walk[3]) return t;
+    while (InterlockedExchange(&busy, 1)) Sleep(0);
+    t = o_time();
+    if (!last) own = last = t;
+    own += (double)(t - last) * (video_in_mission() ? 100 : g_speed) / 100;
+    last = t;
+    t = (DWORD)(unsigned long long)own;
+    InterlockedExchange(&busy, 0);
+    return t;
+}
+
+static void hook_walk(void)
+{
+    static const struct { BYTE n, code[18]; } k[4] = {
+        { 9, { 0x8b, 0x4e, 0x50, 0x8d, 0x1c, 0x39, 0x8b, 0x0c, 0x39 } },
+        { 8, { 0x2b, 0x47, 0x38, 0x3d, 0xf4, 0x01, 0, 0 } },
+        { 18, { 0x8b, 0x96, 0x78, 0xcf, 0, 0, 0x8b, 0x8a, 0x7c, 0x65, 0, 0, 0x8b, 0x14, 0x39, 0x89, 0x42, 0x38 } },
+        { 8, { 0x2b, 0x43, 0x38, 0x3d, 0xe8, 0x03, 0, 0 } } };
+    DWORD at[4];
+    for (int i = 0; i < 4; i++) {
+        BYTE *p = find_code(k[i].code, k[i].n);
+        if (!p || p[-6] != 0xff || p[-5] != 0x15) { mod_log("walking code %d not found", i); return; }
+        at[i] = (DWORD)p;
+    }
+    o_time = hook_import("WINMM.dll", "timeGetTime", h_time);
+    if (!o_time) { mod_log("timeGetTime not found"); o_time = timeGetTime; return; }
+    memcpy(g_walk, at, sizeof at);
+}
+
 /* The main loop sleeps 20 ms after each round. Sleep only for what is left of
  * the frame instead. */
 static void (WINAPI *o_sleep)(DWORD);
@@ -295,6 +334,7 @@ void game_init(void)
     game_set_speed(cfg_int("game_speed", 100));
     find_naps();
     hook_sounds();
+    hook_walk();
     o_iso_tick = (void *)patch_call(g_a->tick[0], h_iso_tick);
     patch_call(g_a->tick[1], h_iso_tick);
     patch_call(g_a->tick[2], h_iso_tick);
