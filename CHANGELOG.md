@@ -2,6 +2,8 @@
 
 ## 1.4.1
 
+- New: game speed up to 8x
+- Fixed: a crash or freeze when a mission of the syndicate started ("iso->DeleteAnim"). The original game sometimes failed to pause the restaurants for the mission
 - The game speed now also applies to people and cars, not only to the clock
 - Fixed: missions inside buildings could not be zoomed out
 - Fixed: the frame rate dropped while hints were shown and for some seconds after (since 1.4.0)

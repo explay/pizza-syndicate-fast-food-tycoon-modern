@@ -38,6 +38,7 @@ Nothing on disk is patched. `dsound.dll` is a proxy that patches the running gam
 - [x] Small mission maps (`pad_view`): the game crashes (0x4042fd) if its view is much larger than the map, so the view is reduced to the map and centred on black
 - [x] Missions (`g_full == MISSION`, `hook_mission`): the game takes their view from one static rectangle (15,15,626,522); a size used nowhere else marks them. Two pieces of code contain the old position as numbers
 - [x] Carried items hang by their top left corner and can be about 400 pixels wide (`ITEM`). Above a pizza the game hides the pointer (+0x18a74) but not the item
+- [x] Pause of the restaurants (`h_pause`): 0x43f040 sets +0x60 and waits for +0x64, 0x43f090 clears +0x60. The thread (0x43f0a0) clears +0x64 up to 20 ms later, so a pause right after a resume was lost (recorded: 31 ms apart, in "dzialania szefa") and customers were updated during the mission
 - [x] City name above the clock (`find_label`): drawn on its own surface, then copied to the bar
 - [x] Mouse wheel: a slider is switched off (flag 1 at +0x24) until the game has finished a move; notches are kept until then (`slider_busy`)
 - [x] Sounds (`hook_sounds`): play, stop and volume do not check whether a sound is loaded (52 bytes each: 8 buffers, size, 0 = unloaded). Crash address 0x48615a in `except.txt`, or damaged memory later on

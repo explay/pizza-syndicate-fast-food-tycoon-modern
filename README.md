@@ -12,7 +12,7 @@ A widescreen, high frame rate and compatibility mod that makes the 1999 PC game 
 - The "bites out of the desktop" start animation covers the whole screen again
 - City zoom from 50% to 200%, and an adjustable mouse pointer size
 - Missions of the syndicate in widescreen and with zoom
-- Game speed from 0.5x to 4x, with buttons next to the clock
+- Game speed from 0.5x to 8x, with buttons next to the clock
 - Up to 240 fps in the city and smoother scrolling, with traffic kept at its own speed
 
 ![The same city in the original 4:3 view and with the mod, in widescreen and zoomed out](docs/before-after.jpg)

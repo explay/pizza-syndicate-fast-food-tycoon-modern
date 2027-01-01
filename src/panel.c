@@ -29,7 +29,7 @@ static row_t g_rows[] = {
     { "Full hints at the pointer", "full_hints", 1, 2, { 0, 1 }, "On", "Off", hint_set, 0, NULL },
     { "Arrow key scrolling", "scroll_speed", 700, 6, { 0, 350, 700, 1050, 1400, 2100 },
       "%d", "Off", video_set_scroll, 0, NULL },
-    { "Game speed (Page Up / Down)", "game_speed", 100, 7, { 50, 75, 100, 150, 200, 300, 400 },
+    { "Game speed (Page Up / Down)", "game_speed", 100, 9, { 50, 75, 100, 150, 200, 300, 400, 600, 800 },
       "%d%%", NULL, game_set_speed, 0, NULL },
     { "Traffic speed", "traffic_hz", 32, 7, { 16, 24, 28, 32, 36, 40, 48 },
       "%d / s", NULL, game_set_traffic, 0,

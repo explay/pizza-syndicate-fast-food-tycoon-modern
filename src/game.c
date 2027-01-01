@@ -89,10 +89,13 @@ static void THISCALL h_iso_tick(void *iso)
     for (i = 0; i < 128 && g_ticks[i].iso && g_ticks[i].iso != iso; i++) ;
     if (i == 128) { memset(g_ticks, 0, sizeof g_ticks); i = 0; }
     g_ticks[i].iso = iso;
-    if (t < g_ticks[i].next) return;
-    g_ticks[i].next += wait;
-    if (g_ticks[i].next < t) g_ticks[i].next = t + wait;
-    o_iso_tick(iso);
+    double *next = &g_ticks[i].next;
+    /* more than once if the game is faster than the frame rate */
+    for (int n = 0; n < 4 && t >= *next; n++) {
+        *next += wait;
+        o_iso_tick(iso);
+    }
+    if (*next < t) *next = t + wait;
 }
 
 static void apply_speed(void)
@@ -162,6 +165,32 @@ static void hook_sounds(void)
     o_volume = (volume_t)detour((DWORD)v, 7, h_volume);
 }
 
+/* --- pausing the restaurants -------------------------------------------------
+ * The restaurants run on their own thread, which must stand still in missions.
+ * To pause it the game sets +0x60 and waits for the answer at +0x64. The thread
+ * takes the answer back up to 20 ms after it may go on. A new pause in between
+ * sees the old answer and does nothing: the restaurants go on in the mission and
+ * crash ("iso->DeleteAnim"). Wait for the thread to wake up first. */
+static void (THISCALL *o_pause)(BYTE *o);
+static void THISCALL h_pause(BYTE *o)
+{
+    volatile LONG *want = (LONG *)(o + 0x60), *paused = (LONG *)(o + 0x64);
+    if (!*want && *paused) {
+        int n = 0;
+        while (!*want && *paused && n++ < 500) Sleep(1);
+        mod_log("restaurants: pause after %d ms, %s", n, *paused ? "no answer" : "ok");
+    }
+    o_pause(o);
+}
+
+static void hook_pause(void)
+{
+    static const BYTE k_pause[] = { 0x53, 0x56, 0x57, 0x8b, 0xf9, 0xbe, 0x96, 0, 0, 0, 0x8b, 0x47, 0x64, 0x85, 0xc0, 0x75, 0x30 };
+    BYTE *p = find_code(k_pause, sizeof k_pause);
+    if (!p) { mod_log("pause of the restaurants not found"); return; }
+    o_pause = detour((DWORD)p, 5, h_pause);
+}
+
 static void find_naps(void)
 {
     static const BYTE k_clock[] = { 0x83, 0xff, 0x32, 0x7e, 0x0d, 0x6a, 0x32, 0xff, 0x15 };
@@ -177,20 +206,20 @@ static void find_naps(void)
  * some spots. Give that code a clock of its own that runs at the game speed. */
 static DWORD (WINAPI *o_time)(void);
 static DWORD g_walk[4];     /* where it returns to from timeGetTime */
+static CRITICAL_SECTION g_time_lock;
 static DWORD WINAPI h_time(void)
 {
     static double own;
     static DWORD last;
-    static LONG busy;
     DWORD from = (DWORD)__builtin_return_address(0), t = o_time();
     if (from != g_walk[0] && from != g_walk[1] && from != g_walk[2] && from != g_walk[3]) return t;
-    while (InterlockedExchange(&busy, 1)) Sleep(0);
+    EnterCriticalSection(&g_time_lock);
     t = o_time();
     if (!last) own = last = t;
     own += (double)(t - last) * (video_in_mission() ? 100 : g_speed) / 100;
     last = t;
     t = (DWORD)(unsigned long long)own;
-    InterlockedExchange(&busy, 0);
+    LeaveCriticalSection(&g_time_lock);
     return t;
 }
 
@@ -207,6 +236,7 @@ static void hook_walk(void)
         if (!p || p[-6] != 0xff || p[-5] != 0x15) { mod_log("walking code %d not found", i); return; }
         at[i] = (DWORD)p;
     }
+    InitializeCriticalSection(&g_time_lock);
     o_time = hook_import("WINMM.dll", "timeGetTime", h_time);
     if (!o_time) { mod_log("timeGetTime not found"); o_time = timeGetTime; return; }
     memcpy(g_walk, at, sizeof at);
@@ -335,6 +365,7 @@ void game_init(void)
     find_naps();
     hook_sounds();
     hook_walk();
+    hook_pause();
     o_iso_tick = (void *)patch_call(g_a->tick[0], h_iso_tick);
     patch_call(g_a->tick[1], h_iso_tick);
     patch_call(g_a->tick[2], h_iso_tick);
