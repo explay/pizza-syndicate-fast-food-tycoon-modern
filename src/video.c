@@ -800,7 +800,9 @@ static void compose(WORD *d, int dp, WORD *s, int sp)
             }
         return;
     }
-    g_bar = g_book_on = FALSE;
+    static BOOL at_clock;
+    BOOL had = g_hanging;
+    g_bar = g_book_on = g_hanging = FALSE;
     if (!g_full) {
         lift_popup(s, sp);
         find_lit(s, sp);
@@ -814,6 +816,16 @@ static void compose(WORD *d, int dp, WORD *s, int sp)
         anchor_from(HR - 1, RIGHT);
         for (int x = HL; x < HR; x++) /* the last row goes with the one above */
             if (g_mask[HB - 1][x] && g_mask[HB - 2][x]) g_mask[HB - 1][x] = g_mask[HB - 2][x];
+    }
+    /* the list of the clock opens above it and not in the middle */
+    if (g_hanging && !had) at_clock = g_book_at < 0 && g_cur_y >= HB && g_cur_x < CLOCK + 5;
+    if (g_hanging && at_clock) {
+        int l = UI_W, r = 0;
+        for (int x = 0; x < UI_W; x++) if (g_book_mask[0][x]) l = min(l, x), r = x;
+        for (int y = HT; y < HB; y++)
+            for (int x = max(HL, l - 12); x < min(HR, r + 13); x++)
+                if (g_mask[y][x]) g_mask[y][x] = LEFT;
+        g_book_at = 0;
     }
     if (g_book_on) {
         if (g_book_at < 0) { /* inside the view: below its upper part */

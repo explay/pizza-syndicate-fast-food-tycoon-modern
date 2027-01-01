@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.4.2
 
 - Fixed: lists opened with the right mouse button, such as furniture and ingredients, were cut into pieces at the bottom bar and at the edge of the right panel. This now works for any list or window that hangs over them
+- Fixed: the list of the clock opened far away from the clock in the city
 
 ## 1.4.1
 
